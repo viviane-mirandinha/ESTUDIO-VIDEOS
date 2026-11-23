@@ -51,6 +51,22 @@ def grafia_do_roteiro(words, roteiro):
     return out
 
 
+def roteiro_pelo_claude(ped, palavras):
+    """Roteiro escrito pelo Claude (gasta tokens). Devolve só o texto narrado, ou None."""
+    import claude_cli
+    sistema = ("You write narration scripts for short animated videos. Reply ONLY with the text to be spoken, in Brazilian Portuguese: no title, no markdown, "
+               "no stage directions, no emojis, no lists. Never invent facts, dates, numbers or names.")
+    prompt = (f"Escreva o roteiro narrado de um vídeo animado em 3D sobre: {ped['tema']}.\n"
+              f"Tamanho: cerca de {palavras} palavras (fala corrida, {ped.get('duracao') or 45} segundos).\n"
+              "Regras: gancho nos primeiros 3-5 segundos; frases curtas e claras, de um narrador simpático; sem repetir ideias; "
+              "um pedido de curtir o vídeo no início, outro perto do meio e outro no fim (curtos e naturais); termine com uma frase de fechamento. "
+              "Só fatos verdadeiros.")
+    if ped.get("canal"):
+        prompt += f"\nCanal: {ped['canal']}."
+    t = claude_cli.texto(prompt, sistema)
+    return t if t and len(t.split()) >= 20 else None
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
@@ -67,10 +83,19 @@ def main():
     if not rot:
         if not ped.get("tema"):
             sys.exit("O pedido não tem tema nem roteiro.")
-        prog(3, "Escrevendo o roteiro com a IA local (1-2 min)…")
         palavras = int(float(ped.get("duracao") or 45) * 2.5)
-        r = ollama.roteiro(ped["tema"], palavras, ped.get("canal", ""), "narrador simpático de um vídeo animado em 3D", modelo=ped.get("modelo_ollama") or "qwen2.5:7b")
-        rot = r["roteiro"]
+        if ped.get("roteiro_ia") == "claude":
+            prog(3, "Claude escrevendo o roteiro…")
+            rot = roteiro_pelo_claude(ped, palavras)
+            if not rot:
+                aviso = "O Claude não conseguiu escrever o roteiro (app não encontrado ou sem resposta): usei a IA local (Ollama)."
+                print(f"({aviso})", flush=True)
+                with open(pasta / "DECISOES.md", "a", encoding="utf-8") as f:
+                    f.write(f"- {aviso}\n")
+        if not rot:
+            prog(3, "Escrevendo o roteiro com a IA local (1-2 min)…")
+            r = ollama.roteiro(ped["tema"], palavras, ped.get("canal", ""), "narrador simpático de um vídeo animado em 3D", modelo=ped.get("modelo_ollama") or "qwen2.5:7b")
+            rot = r["roteiro"]
     (pasta / "roteiro.txt").write_text(rot, encoding="utf-8")
     prog(15, "Roteiro pronto.")
 

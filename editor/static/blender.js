@@ -59,6 +59,10 @@
       <div class="row" data-bztr="tema"><label>Tema</label><input type="text" id="bzTema" placeholder="Ex.: Como funciona o motor de um carro" /></div>
       <div class="row hidden" data-bztr="roteiro"><label>Roteiro</label><textarea id="bzRoteiro" rows="6" placeholder="Cole aqui o texto que vai ser narrado…"></textarea></div>
       <div class="row" data-bztr="tema"><label>Duração</label><div class="durs" id="bzDurs"></div></div>
+      <div class="row" data-bztr="tema"><label>Roteiro</label><div style="flex:1"><div class="modos m2" id="bzRot">
+        <button class="modo on" data-bzr="ollama"><b>🆓 IA do seu PC (Ollama) escreve — padrão</b><small>Grátis, roda no seu computador (1–2 min). Leia o roteiro antes de publicar</small></button>
+        <button class="modo" data-bzr="claude" id="bzRotClaude"><b>🧠 Claude escreve o roteiro</b><small>Texto bem melhor e mais fiel aos fatos. <u>Gasta tokens ou a sua assinatura</u> (só este passo)</small></button>
+      </div></div></div>
       <div class="row"><label>Voz</label><select id="bzVoz" class="selVoz"></select><button class="btn" type="button" data-ouvir="#bzVoz" title="Ouvir esta voz">🔊 Ouvir</button><span class="ouvirR"></span></div>
     </div>
 
@@ -124,6 +128,7 @@
   // ------------------------------------------------------------------ criar
   async function bzOpcoes() {
     if (!BZ.op) BZ.op = await api("/api/blender/opcoes");
+    const br = el("#bzRotClaude"); if (br && !BZ.op.claude) { br.disabled = true; br.title = "O app do Claude não foi encontrado neste PC"; br.querySelector("small").textContent = "Precisa do app do Claude instalado neste PC (claude.ai/download)."; }
     const ba = el("#bzAmbClaude"); if (ba && !BZ.op.claude) { ba.disabled = true; ba.title = "O app do Claude não foi encontrado neste PC"; ba.querySelector("small").textContent = "Precisa do app do Claude instalado neste PC (claude.ai/download)."; }
     const bc = el("#bzModoClaude"); if (bc && !BZ.op.claude) { bc.disabled = true; bc.title = "O app do Claude não foi encontrado neste PC"; bc.querySelector("small").textContent = "Precisa do app do Claude instalado neste PC (claude.ai/download)."; }
     const cores = (p) => ["roupa", "baixo", "calca", "pele", "cabelo"].map((k) => (p.personagem.cores || {})[k]).filter(Boolean);
@@ -139,6 +144,11 @@
     el("#bzFazerNota").textContent = BZ.modo === "claude"
       ? "Roteiro → voz → o Claude escreve a cena (vários minutos, gasta tokens) → quadros de teste. Nada é renderizado ainda."
       : "Roteiro → voz → plano de cenas (uns 2–4 min). Nada é renderizado ainda.";
+  };
+  BZ.rot = "ollama";
+  el("#bzRot").onclick = (e) => {
+    const b = e.target.closest("[data-bzr]"); if (!b || b.disabled) return;
+    BZ.rot = b.dataset.bzr; modosOn("#bzRot", "bzr", BZ.rot);
   };
   BZ.amb = "ollama";
   el("#bzAmb").onclick = (e) => {
@@ -156,7 +166,7 @@
     if (BZ.tm === "tema" && !tema) return erroCampo("#bzTema", "Escreva o tema do vídeo");
     if (BZ.tm === "roteiro" && roteiro.split(/\s+/).length < 8) return erroCampo("#bzRoteiro", "Cole o roteiro (pelo menos algumas frases)");
     let r;
-    try { r = await jpost("/api/blender/criar", { modo: BZ.modo, tema: BZ.tm === "tema" ? tema : "", roteiro: BZ.tm === "roteiro" ? roteiro : "", duracao: BZ.dur, voz: el("#bzVoz").value, predefinicao: BZ.pre, buscar_modelos: el("#bzBuscar").checked, ambiente: el("#bzAmbNao").checked ? "nenhum" : BZ.amb, ...(VED.criar && VED.criar.tocado ? { personagem: VED.criar.pers, render: VED.criar.render } : {}) }); }
+    try { r = await jpost("/api/blender/criar", { modo: BZ.modo, tema: BZ.tm === "tema" ? tema : "", roteiro: BZ.tm === "roteiro" ? roteiro : "", duracao: BZ.dur, voz: el("#bzVoz").value, predefinicao: BZ.pre, buscar_modelos: el("#bzBuscar").checked, ambiente: el("#bzAmbNao").checked ? "nenhum" : BZ.amb, roteiro_ia: BZ.rot, ...(VED.criar && VED.criar.tocado ? { personagem: VED.criar.pers, render: VED.criar.render } : {}) }); }
     catch (e) { return toast("❌ " + errTxt(e), 6000); }
     BZ.cena = 1; BZ.velhas = new Set();
     await bzAbrir(r.pid);
