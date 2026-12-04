@@ -178,7 +178,7 @@ def preencher(ctx, preset=None):
     return {"version": 1, "name": ctx["nome"], "canvas": {"w": W, "h": H, "fps": 30, "bg": P["fundo"]}, "duration": DUR, "template": "generic",
             "fonts": fonts,
             "audio": {"voice": {"src": ctx["voz"], "volume": 1.0, "start": 0},
-                      **({"music": {"src": ctx["musica"], "volume": 0.12, "start": 0, "fade_out": 2.0, "duck": True}} if ctx.get("musica") else {})},
+                      **({"music": {"src": ctx["musica"], "volume": 0.084, "start": 0, "fade_out": 2.0, "duck": True}} if ctx.get("musica") else {})},
             "tracks": [{"id": "fundo", "name": "Cenas (fotos / clipes)"}, {"id": "visual", "name": "Vinheta / flash"},
                        {"id": "legenda", "name": "Legenda"}, {"id": "textos", "name": "Textos"}],
             "items": items, "_origem": {"fabrica": "EDITOR VIDEOS/fabrica/lib/preencher_preset.py", "preset": P, "creditos": "img/creditos.json"}}

@@ -4,10 +4,13 @@ import os
 import json
 import re
 import subprocess
+import tempfile
+import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
 
+from . import pronuncia
 from .util import log, run, duracao_audio
 
 os.environ["PYTHONIOENCODING"] = "utf-8"   # Qwen3 (falar.py) quebrava com 'charmap' no console do Windows
@@ -102,7 +105,38 @@ VS_VOZES = {   # nome → descrição em inglês (o modelo OmniVoice entende est
     "grave": "male, middle-aged, very low pitch",
     "idosa": "female, elderly, low pitch",
 }
-VS_SEED = 7   # mesma semente = mesmo timbre a cada vez (sem ela, a voz criada muda de um áudio para outro)
+VS_SEED = 7   # semente fixa (sozinha NÃO garante o mesmo timbre entre textos diferentes: pra isso use uma voz com referência)
+
+# ---- vozes com áudio de referência (VoxCPM2): a mesma gravação vai em todos os blocos, então a voz não muda ----
+VS_REFS = Path(__file__).resolve().parents[2] / "vozes_ref"   # <nome>/voz.wav + texto.txt (o que é dito) + nome.txt
+VS_BLOCO = 300   # letras por bloco: blocos curtos não estouram o limite de 300 s do servidor
+PROGRESSO = threading.local()   # o painel põe aqui uma função (bloco, total) pra mostrar o andamento e poder cancelar
+
+
+def vs_vozes_ref():
+    """[(id, nome)] das vozes com referência, ids no formato ref_<pasta>."""
+    out = []
+    for d in sorted(VS_REFS.glob("*")):
+        if (d / "voz.wav").exists() and (d / "texto.txt").exists():
+            n = d / "nome.txt"
+            out.append(("ref_" + d.name, n.read_text(encoding="utf-8-sig").strip() if n.exists() else d.name))
+    return out
+
+
+def _blocos(texto, limite=VS_BLOCO):
+    """Junta frases inteiras em blocos de até `limite` letras (frase maior que isso é cortada nas vírgulas)."""
+    pedacos = []
+    for f in re.split(r"(?<=[.!?…])\s+|\n+", texto.strip()):
+        pedacos += re.split(r"(?<=[,;:])\s+", f) if len(f) > limite else [f]
+    blocos, atual = [], ""
+    for f in (x.strip() for x in pedacos):
+        if not f:
+            continue
+        if atual and len(atual) + len(f) + 1 > limite:
+            blocos.append(atual)
+            atual = ""
+        atual = (atual + " " + f).strip()
+    return blocos + ([atual] if atual else [])
 
 
 def vs_remoto_url():
@@ -125,31 +159,24 @@ def vs_remoto_ok(timeout=3):
         return None
 
 
-def _multipart(campos: dict):
+def _multipart(campos: dict, ref: Path = None):
     import uuid
     b = "----vs" + uuid.uuid4().hex
     nl = "\r\n"
     partes = [f'--{b}{nl}Content-Disposition: form-data; name="{k}"{nl}{nl}{v}{nl}' for k, v in campos.items() if v not in (None, "")]
-    corpo = ("".join(partes) + f"--{b}--{nl}").encode("utf-8")
-    return corpo, f"multipart/form-data; boundary={b}"
+    corpo = "".join(partes).encode("utf-8")
+    if ref:
+        corpo += (f'--{b}{nl}Content-Disposition: form-data; name="ref_audio"; filename="ref.wav"{nl}'
+                  f"Content-Type: audio/wav{nl}{nl}").encode("utf-8") + ref.read_bytes() + nl.encode()
+    return corpo + f"--{b}--{nl}".encode("utf-8"), f"multipart/form-data; boundary={b}"
 
 
-def _vsremoto(texto: str, saida: Path, voz="fem"):
-    """Gera a voz no VoiceStudio do outro PC (POST /generate). voz = fem | fem-calma | masc | masc-grave | perfil_<id> (voz salva lá)."""
-    u = vs_remoto_url()
-    if not u:
-        raise RuntimeError("Falta o endereço do VoiceStudio remoto em Ajustes.")
-    campos = {"text": texto, "language": "pt"}
-    if voz and voz.startswith("perfil_"):
-        campos["profile_id"] = voz[7:]
-    else:
-        campos["instruct"] = VS_VOZES.get(voz or "fem", VS_VOZES["fem"])
-        campos["seed"] = VS_SEED
-    corpo, ct = _multipart(campos)
+def _vsremoto_pedir(u, campos, ref=None):
+    corpo, ct = _multipart(campos, ref)
     try:
         req = urllib.request.Request(u + "/generate", data=corpo, headers={"Content-Type": ct, "User-Agent": "estudio-videos"})
         with urllib.request.urlopen(req, timeout=1800) as r:
-            dados = r.read()
+            return r.read()
     except urllib.error.HTTPError as e:
         det = e.read().decode("utf-8", "replace")[:300]
         if "model_licence_required" in det:
@@ -157,7 +184,51 @@ def _vsremoto(texto: str, saida: Path, voz="fem"):
         raise RuntimeError(f"VoiceStudio remoto recusou ({e.code}): {det}")
     except Exception as e:
         raise RuntimeError(f"Não consegui falar com o VoiceStudio em {u} (o outro PC está ligado e com o app aberto?): {str(e)[:150]}")
-    saida.write_bytes(dados)
+
+
+def _vsremoto_ref(u, texto: str, saida: Path, nome: str):
+    d = VS_REFS / Path(nome).name
+    if not (d / "voz.wav").exists():
+        raise RuntimeError(f"Não achei o áudio de referência da voz em {d}")
+    campos = {"language": "pt", "seed": VS_SEED, "engine": "voxcpm2", "ref_text": (d / "texto.txt").read_text(encoding="utf-8-sig").strip()}
+    blocos = _blocos(texto)
+    with tempfile.TemporaryDirectory() as tmp:
+        partes = []
+        for i, b in enumerate(blocos):
+            avisar = getattr(PROGRESSO, "fn", None)
+            if avisar:
+                avisar(i + 1, len(blocos))
+            log(f"VoxCPM2: bloco {i + 1}/{len(blocos)}")
+            try:
+                dados = _vsremoto_pedir(u, {**campos, "text": b}, d / "voz.wav")
+            except RuntimeError as e:
+                log(f"VoxCPM2: bloco {i + 1} falhou ({str(e)[:120]}), tentando de novo…")
+                dados = _vsremoto_pedir(u, {**campos, "text": b}, d / "voz.wav")
+            cru, parte = Path(tmp) / f"cru{i:03d}.wav", Path(tmp) / f"b{i:03d}.wav"
+            cru.write_bytes(dados)
+            pausa = ["-af", "apad=pad_dur=0.25"] if i < len(blocos) - 1 else []   # respiro curto entre as partes
+            run(["ffmpeg", "-y", "-v", "error", "-i", str(cru), *pausa, "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", str(parte)], quiet=True)
+            partes.append(parte)
+        lista = Path(tmp) / "lista.txt"   # lista em arquivo: narração longa não estoura a linha de comando do Windows
+        lista.write_text(chr(10).join(f"file '{x.name}'" for x in partes), encoding="utf-8")
+        run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lista), "-c", "copy", str(saida)], quiet=True)
+
+
+def _vsremoto(texto: str, saida: Path, voz="fem"):
+    """Gera a voz no VoiceStudio do outro PC (POST /generate).
+    voz = ref_<pasta> (VoxCPM2 com referência) | fem | fem-calma | masc | masc-grave | perfil_<id> (voz salva lá)."""
+    u = vs_remoto_url()
+    if not u:
+        raise RuntimeError("Falta o endereço do VoiceStudio remoto em Ajustes.")
+    if voz and voz.startswith("ref_"):
+        return _vsremoto_ref(u, texto, saida, voz[4:])
+    campos = {"text": texto, "language": "pt"}
+    if voz and voz.startswith("perfil_"):
+        campos["profile_id"] = voz[7:]
+    else:
+        campos["instruct"] = VS_VOZES.get(voz or "fem", VS_VOZES["fem"])
+        campos["seed"] = VS_SEED
+    saida.write_bytes(_vsremoto_pedir(u, campos))
 
 
 def disponiveis():
@@ -228,6 +299,8 @@ def falar(texto: str, pasta: Path, motor="auto", voz=None):
     ordem = ["qwen3", "chatterbox", "edge"] if motor == "auto" else [motor]
     erros = []
     for m in ordem:
+        # dicionário de pronúncia: muda só o que vai pra voz; roteiro.txt (e a legenda) ficam com a escrita certa
+        fala = pronuncia.aplicar(texto, voxcpm2=m == "vsremoto" and str(voz or "").startswith("ref_"))
         if not d.get(m):
             erros.append(f"{m}: indisponível")
             continue
@@ -236,22 +309,24 @@ def falar(texto: str, pasta: Path, motor="auto", voz=None):
             if m == "clone":   # voz clonada na aba Minhas vozes (Qwen3-TTS Base + referência)
                 from . import vozes as VZ
                 out = pasta / "voz.wav"
-                VZ.sintetizar(voz, texto, out)
+                VZ.sintetizar(voz, fala, out)
             elif m == "qwen3":
                 out = pasta / "voz.wav"
-                _qwen3(txt, out, voz or "sohee")
+                txt_fala = pasta / "roteiro-voz.txt"
+                txt_fala.write_text(fala, encoding="utf-8")
+                _qwen3(txt_fala, out, voz or "sohee")
             elif m == "vsremoto":
                 out = pasta / "voz.wav"
-                _vsremoto(texto, out, voz or "fem")
+                _vsremoto(fala, out, voz or "fem")
             elif m == "fish":
                 out = pasta / "voz.mp3"
-                _fish(texto, out, voz)
+                _fish(fala, out, voz)
             elif m == "chatterbox":
                 out = pasta / "voz.wav"
-                _chatterbox(texto, out)
+                _chatterbox(fala, out)
             else:
                 out = pasta / "voz.mp3"
-                _edge(texto, out, voz or EDGE_VOZ)
+                _edge(fala, out, voz or EDGE_VOZ)
             if out.exists() and duracao_audio(out) > 1:
                 log(f"TTS ok ({m}): {duracao_audio(out):.1f}s")
                 return out, m

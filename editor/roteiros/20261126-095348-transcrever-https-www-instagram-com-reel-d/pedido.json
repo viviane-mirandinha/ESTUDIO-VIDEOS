@@ -1,0 +1,10 @@
+{
+ "acao": "transcrever",
+ "url": "https://www.instagram.com/reel/DewJ1whAl3p/?bqrl=MXRqb2tvb3lseTExMQ==",
+ "tema": "",
+ "duracao": 300.0,
+ "texto": "",
+ "notas": "",
+ "modelo": "qwen2.5:14b",
+ "idioma": "pt-BR"
+}

@@ -744,7 +744,23 @@ body:has(#comparar:not(.hidden)) .chatBolha span{display:none}
 .ideiaHead { display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 13px; color: var(--mu); padding: 2px 4px 6px; }
 .ideiaOp { text-align: left; background: none; border: 1px solid transparent; border-radius: 10px; padding: 10px 14px; font-size: 15px; color: var(--fg); cursor: pointer; transition: background .12s, border-color .12s; line-height: 1.35; }
 .ideiaOp:hover { background: var(--bg); border-color: var(--ac); }
-.ideiaRefresh { align-self: center; margin-top: 4px; }
+.pstep .row.temIdeias { flex-wrap: wrap; }
+.ideiaBarra { position: relative; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-left: 160px; }
+.pstep .row .ideiaBarra input.nichoCanal { flex: 1 1 220px; min-width: 0; font-size: 13px; padding: 7px 10px; }
+.ideiaBarra .sugerirBtn { margin-left: 0; }
+.sugerirBtn.web { background: transparent; color: var(--fg); border: 1px solid var(--ac); }
+.ideiaOp b { display: block; font-weight: 600; }
+.ideiaOp small, .iaChip small.porque { display: block; color: var(--mu); font-size: 12.5px; margin-top: 2px; }
+.histBox input { width: 100%; box-sizing: border-box; padding: 9px 12px; border-radius: 10px; }
+.histLista { max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; text-align: left; }
+.histItem { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 10px; border: 1px solid #8884; border-radius: 10px; }
+.histItem.hidden { display: none; }
+.histItem small { display: block; color: var(--mu); font-size: 12px; margin-top: 2px; }
+.ideiaAviso { font-size: 13px; padding: 6px 10px; border: 1px solid #c9a227; border-radius: 8px; }
+.ideiaMais { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 4px; }
+.ideiaDrop { max-height: 60vh; overflow-y: auto; }
+.raTemas > .mu, .raTemas > .ideiaAviso { grid-column: 1 / -1; }
+@media (max-width: 700px) { .ideiaBarra { padding-left: 0; } }
 /* 🤖 Estilos IA */
 .iaStatus{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .iaComo summary{cursor:pointer}.iaComo ol{margin:10px 0 6px 18px;line-height:1.6}.iaComo li{margin-bottom:4px}
@@ -1225,3 +1241,21 @@ body.gvAberto{overflow:hidden}
 .rvDur.ruim{color:var(--dg,#ff6b6b)}
 .rvC details{font-size:14px;color:var(--mu)}
 .rvAcoes{position:sticky;bottom:0;background:var(--bg,#12141a);padding:10px 0;display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+
+/* 🎧 ouvir o áudio antes do vídeo + 📖 dicionário de pronúncia */
+.previaBox { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.previaBts { display: flex; flex-wrap: wrap; gap: 8px; }
+.previaRes { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.previaRes.hidden { display: none; }
+.previaRes audio { width: 100%; max-width: 520px; }
+.previaEstado.ok { color: #35c46a; }
+.previaEstado.velho { color: #e0a100; }
+.pronNova { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.pronNova select { padding: 9px 12px; border-radius: 10px; }
+.pronNova .chk { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; text-align: left; }
+.pronNova .chk input[type=checkbox] { width: auto; margin: 0; flex: none; }
+.previaRev { display: flex; flex-direction: column; gap: 10px; text-align: left; }
+.previaRev audio { width: 100%; }
+.previaTexto { max-height: 220px; overflow: auto; padding: 10px 12px; border: 1px solid #8884; border-radius: 10px; white-space: pre-wrap; line-height: 1.5; }
+.previaDestino { display: flex; align-items: center; gap: 8px; }
+.previaDestino select { padding: 8px 10px; border-radius: 10px; }

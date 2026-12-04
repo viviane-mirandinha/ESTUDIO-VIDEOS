@@ -1,0 +1,21 @@
+{
+ "acao": "transcrever",
+ "criado": "2026-11-28T09:05:45-03:00",
+ "modelo": "qwen2.5:14b",
+ "idioma": "pt-BR",
+ "tokens_claude": 0,
+ "video": {
+  "url": "https://www.instagram.com/reel/DgQWqzruPX7/?gwpx=MTA4ZmFwZHhwYWUyeQ==",
+  "titulo": "Video by manual.da.natureza",
+  "canal": "manual.da.natureza",
+  "canal_url": "",
+  "duracao": 87.5,
+  "views": null,
+  "palavras": 261,
+  "ppm": 179,
+  "fonte_transcricao": "transcrito pelo Whisper no seu PC",
+  "capitulos": []
+ },
+ "transcricao": "Se você cair num tronco podre e soltar uns fiozinhos, já é um cogumelo, mas você não tem boca nem raiz pra comer, então você solta um suco que derrete a madeira e os fios bebem o caldo. Essas são as ifas, você come do lado de fora do corpo, mas o tronco acaba e a comida tá longe, então você espalha os fios debaixo da terra num emaranhado branco que dura anos. Esse é o miscélio, o fungo de verdade. Um desses é o maior ser vivo do mundo, cobre 9 quilômetros quadrados, mas pra ter filho, você precisa subir e lá em cima é seco.\n\nEntão, quando chove, os fios se juntam numa bolinha que incha de água em poucas horas, esse é o cogumelo, ele é só o fruto do fungo, por isso brota do nada depois da chuva. Mas os seus filhos são um pofininho e você precisa fazer milhões deles, então você abre um chapéu e, embaixo dele, dobra centenas de lâminas finas, como páginas de livre. Essas são as lamelas, cada grãozinho que cai delas é um esporo e vira um fungo novo, mas no mato quase não venta e o pó cai no seu pé, então você solta a água pelo chapéu, o ar em volta esfria e faz um ventinho que leva o pó pra cima, essa é a sua corrente de ar.\n\nCom o ar parado, o seu pó voa mesmo assim. Dizem que cogumelo é planta, só que planta come sol e cogumelo come igual bicho. Parabéns, você construiu um cogumelo!",
+ "segundos": 58
+}

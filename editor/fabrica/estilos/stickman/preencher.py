@@ -138,6 +138,6 @@ def preencher(ctx):
             "duration": DUR, "template": "generic",
             "head": '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap">',
             "audio": {"voice": {"src": ctx["voz"], "volume": 1.0, "start": 0},
-                      **({"music": {"src": ctx["musica"], "volume": 0.1, "start": 0, "fade_out": 2.0, "duck": True}} if ctx.get("musica") else {})},
+                      **({"music": {"src": ctx["musica"], "volume": 0.07, "start": 0, "fade_out": 2.0, "duck": True}} if ctx.get("musica") else {})},
             "tracks": [{"id": "fundo", "name": "Cenas (bonecos)"}, {"id": "legenda", "name": "Legenda"}],
             "items": items, "_origem": {"fabrica": "EDITOR VIDEOS/fabrica/estilos/stickman/preencher.py", "cena": "templates/scenes/stickman.html"}}

@@ -801,7 +801,7 @@ def audio_inputs(edit, proj: Path):
         res.append((P(v["src"]), num(v.get("start")), num(v.get("volume"), 1), "voice", v))
     m = a.get("music")
     if m and m.get("src") and P(m["src"]).exists() and not m.get("mute"):
-        res.append((P(m["src"]), num(m.get("start")), num(m.get("volume"), 0.12), "music", m))
+        res.append((P(m["src"]), num(m.get("start")), num(m.get("volume"), 0.084), "music", m))
     for x in a.get("extra") or []:
         if x.get("src") and P(x["src"]).exists() and not x.get("mute"):
             res.append((P(x["src"]), num(x.get("start")), num(x.get("volume"), 1), "extra", x))

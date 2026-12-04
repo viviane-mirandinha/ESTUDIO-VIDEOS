@@ -78,8 +78,8 @@ def _chamar(chave, prompt, max_tokens):
     return _chamar_plano(prompt)
 
 
-def _chamar_plano(prompt, timeout=900):
-    """`claude -p` com o prompt pela entrada padrão. Sem ferramentas e com prompt de sistema mínimo: ~900 tokens de sobra em vez de ~40 mil."""
+def _chamar_plano(prompt, timeout=900, web=False, sistema=None, esforco=None, teto_usd=None):
+    """`claude -p` com o prompt pela entrada padrão. Sem ferramentas (web=True libera só a busca na web) e com prompt de sistema mínimo: ~900 tokens de sobra em vez de ~40 mil."""
     exe = achar_claude_exe()
     if not exe:
         raise RuntimeError("o Claude não está instalado neste PC")
@@ -90,8 +90,16 @@ def _chamar_plano(prompt, timeout=900):
         modelo = "sonnet"
     pasta = Path(tempfile.gettempdir()) / "estudio-claude"
     pasta.mkdir(exist_ok=True)
-    cmd = [exe, "-p", "--output-format", "json", "--model", modelo, "--tools", "",
-           "--system-prompt", "Você é um redator e pesquisador de imagens. Responda exatamente o que o usuário pedir, no formato pedido, sem usar ferramentas e sem comentários extras."]
+    cmd = [exe, "-p", "--output-format", "json", "--model", modelo, "--tools", "WebSearch" if web else "",
+           "--system-prompt", sistema or "Você é um redator e pesquisador de imagens. Responda exatamente o que o usuário pedir, no formato pedido, sem usar ferramentas e sem comentários extras."]
+    # NÃO TIRAR: sem isto o Claude carrega os conectores da conta junto (a busca na web chegava a gastar 300 mil+ tokens por pedido)
+    cmd += ["--strict-mcp-config", "--disable-slash-commands", "--setting-sources", ""]
+    if web:
+        cmd += ["--allowedTools", "WebSearch"]
+    if esforco:
+        cmd += ["--effort", esforco]
+    if teto_usd:   # freio: o Claude para quando o gasto (preço de API) passa disto; é conferido entre um passo e outro
+        cmd += ["--max-budget-usd", str(teto_usd)]
     p = subprocess.Popen(cmd, cwd=str(pasta), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                          errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     try:
@@ -99,7 +107,7 @@ def _chamar_plano(prompt, timeout=900):
     except subprocess.TimeoutExpired:
         p.kill()
         p.communicate()
-        raise RuntimeError("o Claude passou de 15 minutos sem responder")
+        raise RuntimeError(f"o Claude passou de {round(timeout / 60, 1):g} minutos sem responder")
     r = None
     for cand in [out.strip()] + [l for l in reversed(out.strip().splitlines()) if l.strip().startswith(("{", "["))]:
         try:
@@ -111,11 +119,16 @@ def _chamar_plano(prompt, timeout=900):
         r = next((x for x in reversed(r) if isinstance(x, dict) and x.get("type") == "result"), None)
     if not isinstance(r, dict):
         raise RuntimeError("resposta inesperada do Claude: " + out.strip()[-200:])
+    if "max_budget" in str(r.get("subtype") or ""):
+        raise RuntimeError("o pedido passou do teto de gasto e foi interrompido")
     if r.get("is_error") or not r.get("result"):   # ex.: "Not logged in", "You've hit your 5-hour limit"
         raise RuntimeError(str(r.get("result") or out)[:200])
+    # total de todos os modelos usados (a busca na web roda num modelo menor, que não aparece em "usage")
+    total = sum(int(m.get(k) or 0) for m in (r.get("modelUsage") or {}).values()
+                for k in ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"))
     u = r.get("usage") or {}
     tin = int(u.get("input_tokens") or 0) + int(u.get("cache_creation_input_tokens") or 0) + int(u.get("cache_read_input_tokens") or 0)
-    return str(r["result"]).strip(), {"tokens_in": tin, "tokens_out": int(u.get("output_tokens") or 0), "usd": 0.0,
+    return str(r["result"]).strip(), {"tokens_in": tin, "tokens_out": int(u.get("output_tokens") or 0), "usd": 0.0, "tokens_total": total,
                                       "usd_equiv": float(r.get("total_cost_usd") or 0)}   # plano: sem cobrança; usd_equiv = quanto seria na API
 
 

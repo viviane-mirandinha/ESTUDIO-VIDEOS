@@ -77,7 +77,7 @@ function costas(id,o){
 // ---------------------------------------------------------------------
 function moderno(id,o){
   o=Object.assign({genero:"f",pele:"#e9bd98",pele2:"#d4a07a",cabelo:"#3a2822",cabeloLuz:"#5e4338",olho:"#4a3224",camisa:"#f2eadb",jaqueta:"#4f7396",jaqueta2:"#3f5f80",calca:"#2f3b52",tenis:"#f4f1ea",solado:"#cfc8b8",escala:1,flip:false,x:0,y:0},o||{});
-  const f=o.genero==="f", bw=f?36:42, S=ST;
+  const f=o.genero==="f", bw=f?36:48, S=ST;
   const perna=(s)=>`<g transform="translate(${s*(f?13:15)},-126)"><g class="${s<0?'legA':'legB'}">
       <rect x="-12" y="0" width="24" height="110" rx="10" fill="${o.calca}" ${S}/><path d="M-1 8 v96" stroke="#1f2838" stroke-width="2" opacity=".5"/>
       <path d="M-16 106 h36 q8 0 8 10 v6 h-46 q-2 -10 2 -16z" fill="${o.tenis}" ${S}/><path d="M-18 119 h46" stroke="${o.solado}" stroke-width="6" stroke-linecap="round"/><path d="M-6 108 h14" stroke="#2a2018" stroke-width="2"/></g></g>`;
@@ -96,18 +96,18 @@ function moderno(id,o){
   const cabelo_tras=f?`<path d="M-44 -46 q-12 60 -4 112 q22 12 52 6 q30 6 52 -6 q8 -52 -4 -112 q-6 -52 -48 -54 q-42 2 -48 54z" fill="${o.cabelo}" ${S}/>`:"";
   const cabelo_frente=f
     ?`<path d="M-38 -48 q2 -40 38 -42 q36 2 38 42 q-10 -22 -22 -26 q-10 18 -34 22 q-10 0 -20 4z" fill="${o.cabelo}" ${S}/><path d="M-26 -78 q14 -10 34 -6 M-14 -70 q10 -6 22 -4" stroke="${o.cabeloLuz}" stroke-width="3.5" fill="none" stroke-linecap="round"/>`
-    :`<path d="M-38 -46 q-2 -46 36 -48 q38 0 40 40 q-8 -14 -22 -18 q-18 6 -34 4 q-10 4 -20 22z" fill="${o.cabelo}" ${S}/><path d="M-22 -84 q18 -8 38 2" stroke="${o.cabeloLuz}" stroke-width="3.5" fill="none" stroke-linecap="round"/>`;
-  const cabeca=`<g transform="translate(0,-262)"><g class="head">${cabelo_tras}
-      <rect x="-9" y="-2" width="18" height="24" fill="${o.pele2}" ${S}/>
+    :`<path d="M-39 -48 q-4 -52 39 -54 q43 2 39 54 q-3 -10 -6 -18 q-6 -12 -33 -12 q-27 0 -33 12 q-3 8 -6 18z" fill="${o.cabelo}" ${S}/>`;
+  const cabeca=`<g transform="translate(0,-262)${f?'':' scale(.84)'}"><g class="head">${cabelo_tras}
+      <rect x="${f?-9:-14}" y="-2" width="${f?18:28}" height="${f?24:30}" fill="${o.pele2}" ${S}/>
       <ellipse cx="-35" cy="-36" rx="5.5" ry="9" fill="${o.pele}" ${S}/><ellipse cx="35" cy="-36" rx="5.5" ry="9" fill="${o.pele}" ${S}/>
-      <path d="M-35 -52 q-2 54 35 62 q37 -8 35 -62 q-4 -34 -35 -34 q-31 0 -35 34z" fill="${o.pele}" ${S}/>
-      <ellipse cx="-20" cy="-18" rx="8" ry="5" fill="#e88a7a" opacity=".28"/><ellipse cx="20" cy="-18" rx="8" ry="5" fill="#e88a7a" opacity=".28"/>
-      <g class="eyes"><ellipse cx="-14" cy="-40" rx="6" ry="7" fill="#fff" stroke="${LN}" stroke-width="1.8"/><ellipse cx="14" cy="-40" rx="6" ry="7" fill="#fff" stroke="${LN}" stroke-width="1.8"/>
-        <g class="pup"><circle cx="-13" cy="-39" r="3.8" fill="${o.olho}"/><circle cx="15" cy="-39" r="3.8" fill="${o.olho}"/><circle cx="-12" cy="-41" r="1.2" fill="#fff"/><circle cx="16" cy="-41" r="1.2" fill="#fff"/></g>
-        <path d="M-21 -45 q7 -5 14 0 M7 -45 q7 -5 14 0" stroke="${LN}" stroke-width="2.4" fill="none" stroke-linecap="round"/></g>
-      <g class="brows"><path d="M-22 -54 q8 -6 16 -1 M6 -55 q8 -5 16 1" stroke="${o.cabelo}" stroke-width="3.6" fill="none" stroke-linecap="round"/></g>
-      <path d="M0 -36 q-3 10 2 12" stroke="#b9805e" stroke-width="2.2" fill="none" stroke-linecap="round"/>
-      <path class="boca" d="M-9 -8 q9 8 18 0" stroke="#8a3b3b" stroke-width="2.8" fill="none" stroke-linecap="round"/>
+      <path d="${f?'M-35 -52 q-2 54 35 62 q37 -8 35 -62 q-4 -34 -35 -34 q-31 0 -35 34z':'M-36 -52 q-2 46 12 58 q12 8 24 8 q12 0 24 -8 q14 -12 12 -58 q-4 -34 -36 -34 q-32 0 -36 34z'}" fill="${o.pele}" ${S}/>
+      ${f?`<ellipse cx="-20" cy="-18" rx="8" ry="5" fill="#e88a7a" opacity=".28"/><ellipse cx="20" cy="-18" rx="8" ry="5" fill="#e88a7a" opacity=".28"/>`:`<path d="M-34 -22 q4 36 34 36 q30 0 34 -36 q-12 16 -34 16 q-22 0 -34 -16z" fill="#3a2822" opacity=".22"/>`}
+      <g class="eyes"><ellipse cx="-14" cy="-40" rx="${f?6:5.5}" ry="${f?7:3.8}" fill="#fff" stroke="${LN}" stroke-width="${f?1.8:1.2}"/><ellipse cx="14" cy="-40" rx="${f?6:5.5}" ry="${f?7:3.8}" fill="#fff" stroke="${LN}" stroke-width="${f?1.8:1.2}"/>
+        <g class="pup"><circle cx="-13" cy="-40" r="${f?3.8:3}" fill="${o.olho}"/><circle cx="15" cy="-40" r="${f?3.8:3}" fill="${o.olho}"/>${f?`<circle cx="-12" cy="-41" r="1.2" fill="#fff"/><circle cx="16" cy="-41" r="1.2" fill="#fff"/>`:``}</g>
+        ${f?`<path d="M-21 -45 q7 -5 14 0 M7 -45 q7 -5 14 0" stroke="${LN}" stroke-width="2.4" fill="none" stroke-linecap="round"/>`:`<path d="M-20 -44 h12 M8 -44 h12" stroke="${LN}" stroke-width="1.6" fill="none" stroke-linecap="round"/>`}</g>
+      <g class="brows"><path d="${f?'M-23 -54 q8 -7 17 -2 M6 -56 q9 -5 17 2':'M-24 -50 q10 -3 19 0 M5 -50 q10 -3 19 0'}" stroke="${o.cabelo}" stroke-width="${f?3.6:4.6}" fill="none" stroke-linecap="round"/></g>
+      <path d="${f?'M0 -36 q-3 10 2 12':'M-1 -38 q-5 14 -1 16 q4 2 7 -1'}" stroke="#b9805e" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+      <path class="boca" d="${f?'M-9 -8 q9 8 18 0':'M-9 -9 q9 3 18 0'}" stroke="${f?'#8a3b3b':'#5a2e2a'}" stroke-width="${f?2.8:3.2}" fill="none" stroke-linecap="round"/>
       ${cabelo_frente}</g></g>`;
   return envolve(id,o,perna(-1)+perna(1)+braco(1)+torso+cabeca+braco(-1));
 }

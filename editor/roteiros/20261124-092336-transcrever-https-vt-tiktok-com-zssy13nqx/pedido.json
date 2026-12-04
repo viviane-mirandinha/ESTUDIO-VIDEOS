@@ -1,0 +1,10 @@
+{
+ "acao": "transcrever",
+ "url": "https://vt.tiktok.com/ZSsY13NQx/",
+ "tema": "",
+ "duracao": 300.0,
+ "texto": "",
+ "notas": "",
+ "modelo": "qwen2.5:14b",
+ "idioma": "pt-BR"
+}

@@ -393,6 +393,7 @@ $("#pFazer").onclick = async () => {
   try { localStorage.setItem("pedido_canal", canal); } catch (x) { }
   const body = { estilo: e.id, tema, roteiro, canal_nome: canal, marca: marcaVal("#pMarca"), duracao: PED.dur, ref_canal: refCanal, ref_video: refVideo, voz: $("#pVoz").value, formato: PED.fmt || e.formato };
   if (PED.audio && VZ.p.modo === "fora") body.audio_id = PED.audio.id;   // narração pronta (mp3/wav/m4a) no lugar da voz do PC
+  else if (VZ.p.modo !== "fora" && PREVIA.p) { const au = PREVIA.p.pegar(); if (au === false) return; if (au) body.audio_id = au.id; }   // 🎧 o áudio que a pessoa ouviu
   const regras = pedColherRegras(); if (Object.keys(regras).length) body.regras = regras;
   if (MUS.modo === "minha" && !MUS.arq) { $("#pMusArq").scrollIntoView({ behavior: "smooth", block: "center" }); return toast("Envie o arquivo da sua música (espere aparecer ✅) ou escolha Automática/Nenhuma", 4500); }
   body.musica = { modo: MUS.modo, nivel: MUS.nivel, duck: MUS.nivel === "baixa" ? true : MUS.duck, arquivo_id: MUS.modo === "minha" ? MUS.arq : "" };
@@ -858,7 +859,7 @@ $("#btnAddText").onclick = () => {
   items().push(it); commit(true); renderTimeline(); select(it.id);
 };
 $("#btnAddMedia").onclick = () => pickFile(addMediaItem, "image/*,video/*");
-$("#btnAddMusic").onclick = () => pickFile((src, r) => { S.edit.audio.music = { src, volume: 0.12, start: 0, fade_out: 2, duck: true }; if (r.dur) S.durations[src] = r.dur; setupAudio(); commit(true); renderTimeline(); select("audio:music"); }, "audio/*");
+$("#btnAddMusic").onclick = () => pickFile((src, r) => { S.edit.audio.music = { src, volume: 0.084, start: 0, fade_out: 2, duck: true }; if (r.dur) S.durations[src] = r.dur; setupAudio(); commit(true); renderTimeline(); select("audio:music"); }, "audio/*");
 $("#btnAddSfx").onclick = () => openSomLivre();
 function openSomLivre() {
   if (!S.edit) return toast("Abra um vídeo primeiro");
@@ -1789,6 +1790,7 @@ function renderFila() {
       else if (j.status === "pronto") {
         if (r.conferir) acts += `<button class="btn mini go" data-jconf="${r.pid}">Conferir imagens</button>`;
         if (r.rid) acts += `<button class="btn mini go" data-jrot="${r.rid}">Ver roteiro</button>`;
+        if (j.tipo === "voz" && r.audio_id) acts += `<button class="btn mini go" data-jouvir="${j.id}">▶ ${j.decisao === "aprovado" ? "Ouvir / usar de novo" : "Ouvir e aprovar"}</button>`;
         if (r.pid && (r.rendered || r.video)) acts += `<button class="btn mini go" data-jver="${r.pid}">Ver vídeo</button>`;
         if (r.pid && r.medico && r.medico.corrigiveis > 0) acts += `<button class="btn mini" data-jmed="${r.pid}" title="Achei tela preta ou frame congelado que dá pra consertar sozinho">Consertar (${r.medico.corrigiveis})</button>`;
         if (r.pid && String(j.tipo || "").startsWith("blender_")) acts += `<button class="btn mini go" data-jbz="${r.pid}" title="Abre a revisão cena a cena na aba Blender 3D">🧊 Abrir no Blender 3D</button>`;
@@ -1798,17 +1800,25 @@ function renderFila() {
         if (r.pid && r.rendered) acts += `<button class="btn mini" data-jcapa="${r.pid}" title="Cria a capa do Instagram e o descricao.txt">Criar capa</button>`;
         if (r.pid) acts += `<button class="btn mini" data-jpasta="${r.pid}" title="${esc(r.pasta_nome || "")}">Pasta</button>`;
       } else if (j.status === "erro") acts = `<button class="btn mini" data-jerr="${j.id}">Ver o erro</button>`;
+      if (j.pode_continuar) acts = `<button class="btn mini go" data-jcont="${j.id}" title="Aproveita o que já está pronto na pasta do vídeo">🔁 Continuar de onde parou</button>` + acts;
       const ico = FILA_SVG[j.tipo] || "gear";
       return `<div class="job st-${j.status} ${j.done ? "feito" : ""}"><span class="ji"><svg class="ic"><use href="#i-${ico}"/></svg></span>
         <div class="jm"><div class="jt"><b>${esc(j.titulo || TIPO_NOME[j.tipo] || "Trabalho")}</b><span class="jst">${STS[j.status] || j.status}</span></div>
           <div class="jk">${TIPO_NOME[j.tipo] || ""}</div>
           ${!j.done ? `<div class="jbar"><i style="width:${Math.max(2, j.pct)}%"></i></div>` : ""}
-          <small>${esc(j.done ? (j.status === "erro" ? "Parou com erro" : j.status === "cancelado" ? "Cancelado" : "Terminou") : j.msg || "")}${tempo ? " · " + tempo : ""}</small></div>
+          <small>${esc(j.done ? (j.status === "erro" ? "Parou com erro" : j.status === "cancelado" ? "Cancelado" : j.decisao === "aprovado" ? "✅ Narração aprovada" : j.tipo === "voz" ? "Áudio pronto para você ouvir" : "Terminou") : j.msg || "")}${tempo ? " · " + tempo : ""}</small></div>
         ${acts ? `<div class="ja">${acts}</div>` : ""}</div>`;
     }).join("");
   const on = (sel, fn) => box.querySelectorAll(sel).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); fn(b); }));
   on("[data-jcan]", async (b) => { b.disabled = true; await jpost(`/api/jobs/${b.dataset.jcan}/cancelar`, {}); toast("Cancelando…"); filaAtualizar(); });
   on("[data-jconf]", (b) => openConferir(b.dataset.jconf));
+  on("[data-jouvir]", (b) => revisarPrevia(b.dataset.jouvir));
+  on("[data-jcont]", async (b) => {
+    if (!confirm("Continuar este vídeo de onde parou?\n\nSe só faltar a montagem final, ela é feita no seu PC, sem gastar tokens. Se faltar mais coisa, o Claude é chamado para terminar (isso gasta tokens do seu plano).")) return;
+    b.disabled = true;
+    try { await jpost(`/api/jobs/${b.dataset.jcont}/continuar`, {}); toast("Continuando… acompanhe na fila"); } catch (e) { toast("❌ " + e.message); }
+    filaAtualizar();
+  });
   on("[data-jrot]", (b) => openRoteiro(b.dataset.jrot));
   on("[data-jver]", (b) => { const jb = FILA.list.find((x) => x.resultado && x.resultado.pid === b.dataset.jver && x.titulo); assistirAqui(b.dataset.jver, jb ? jb.titulo : "Vídeo pronto", true); });
   on("[data-jed]", (b) => openProject(b.dataset.jed));
@@ -1981,7 +1991,7 @@ function vozEscolha(el, o) {
   drop.ondragleave = () => drop.classList.remove("over");
   drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); subir(e.dataTransfer.files[0]); };
   set("pc");
-  return { set, nota, get modo() { return st.m; } };
+  return { set, nota, o: { ...o, podeEscrever }, get modo() { return st.m; } };
 }
 // a IA do PC escreve só o roteiro (sem voz/imagens) → {roteiro, titulo} ou null
 function escreverRoteiro(body) {
@@ -2097,6 +2107,7 @@ $("#viFazer").onclick = async () => {
   try { localStorage.setItem("pedido_canal", canal); } catch (x) { }
   const body = { modo: VI.modo, tema: VI.modo === "audio" ? $("#viTemaAudio").value.trim() : $("#viTema").value.trim(), roteiro: (VI.modo === "audio" ? $("#viRoteiroRef") : $("#viRoteiro")).value.trim(),
     audio_id: VI.audio, estilo: VI.estilo, duracao: VI.dur, voz: $("#viVoz").value, canal, marca: marcaVal("#viMarca"), titulo: $("#viTitulo").value.trim(), conferir: $("#viConferir").checked, numeros: $("#viNumeros").checked, credito: $("#viCredito").checked };
+  if (VI.modo === "roteiro" && VI.vz !== "fora" && PREVIA.vi) { const au = PREVIA.vi.pegar(); if (au === false) return; if (au) { body.modo = "audio"; body.audio_id = au.id; } }   // 🎧
   let r;
   try { r = await jpost("/api/vi/criar", body); } catch (e) { return toast("❌ " + errTxt(e), 6000); }
   acompanhar(r.job, "🖼 Fazendo o seu vídeo com imagens…", (res, fechado) => {
@@ -2660,6 +2671,7 @@ $("#shFazer").onclick = async () => {
   const body = { modo: SH.audio ? "audio" : SH.modo, audio_id: SH.audio ? SH.audio.id : null, tema: $("#shTema").value.trim(),
     roteiro: SH.audio ? (SH.rotRef || (SH.modo === "roteiro" ? $("#shRoteiro").value.trim() : "")) : $("#shRoteiro").value.trim(), estilo: SH.estilo, duracao: SH.dur, voz: $("#shVoz").value,
     canal, marca: marcaVal("#shMarca"), titulo: $("#shTitulo").value.trim(), conferir: $("#shConferir").checked, numeros: $("#shNumeros").checked, credito: $("#shCredito").checked };
+  if (!SH.audio && SH.modo === "roteiro" && VZ.sh.modo !== "fora" && PREVIA.sh) { const au = PREVIA.sh.pegar(); if (au === false) return; if (au) { body.modo = "audio"; body.audio_id = au.id; } }   // 🎧
   let r; try { r = await jpost("/api/vi/criar", body); } catch (e) { return toast("❌ " + errTxt(e), 6000); }
   acompanhar(r.job, "📱 Fazendo o seu short…", (res, fechado) => {
     if (res.conferir) { if (fechado) return toast("🖼 Imagens do short prontas! Abra em Meus vídeos → Conferir imagens.", 6000); closeModal(); openConferir(res.pid); toast("✅ Imagens escolhidas. Veja a amostra de 20 s ou clique em ▶ Fazer o vídeo.", 5000); return; }
@@ -2994,12 +3006,12 @@ renderFila = function () {
     const r = j.resultado || {}; if (!j.done || j.status !== "pronto") return;
     const row = box.querySelectorAll(".job")[k]; if (!row) return;
     const ja = row.querySelector(".ja"); let extra = "";
-    if (r.cid) extra += `<button class="btn mini go" data-jct="${esc(r.cid)}">✂ Ver cortes</button>`;
+    if (r.cid && j.tipo !== "corrigir") extra += `<button class="btn mini go" data-jct="${esc(r.cid)}">✂ Ver cortes</button>`;
     if (r.fid) extra += `<button class="btn mini go" data-jfa="${esc(r.fid)}">🎙 Ver resultado</button>`;
     if (r.estilo_id) extra += `<button class="btn mini go" data-jcp="1">🎨 Ver estilo</button>`;
     if (r.amostra_url) extra += `<button class="btn mini go" data-jam="${esc(r.amostra_url)}">🎞 Ver amostra</button>`;
     if (j.tipo === "ideias") extra += `<button class="btn mini go" data-jid="1">💡 Ver resultado</button>`;
-    if (extra) ja.insertAdjacentHTML("afterbegin", extra);
+    if (extra && ja) ja.insertAdjacentHTML("afterbegin", extra);   // sem .ja o erro parava a atualização da fila
   });
   const on = (sel, fn) => box.querySelectorAll(sel).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); fn(b); }));
   on("[data-jct]", (b) => openCortes(b.dataset.jct));
@@ -3428,6 +3440,10 @@ async function skiMandar(so, prev, fixo) {
     marca: $("#iaMarca").value.trim(), canal: $("#iaCanal").value.trim(), obs: $("#iaObs").value.trim(), so_pedido: so,
     voz: $("#iaVoz").value, formato: $("#iaFmt").value,
     texto_fixo: !!(fixo || (SKI.fixo && $("#iaTexto").value.trim() === SKI.fixo)) };   // 📝 roteiro aprovado: o Claude não reescreve
+  if (!prev && PREVIA.ski && !SKI.audio && !$("#iaLote").checked && !SKI.arqs.some((a) => a.ok)) {   // 🎧
+    const au = PREVIA.ski.pegar(); if (au === false) return;
+    if (au) { body.itens = [{ texto: $("#iaTexto").value.trim(), audio_id: au.id }]; body.texto_fixo = true; }
+  }
   try { localStorage.setItem("sk_marca", body.marca); if (body.canal) localStorage.setItem("pedido_canal", body.canal); } catch (e) { }
   let r; try { r = await jpost("/api/skills-ia/pedido", body); } catch (e) { return toast("❌ " + errTxt(e), 6000); }
   filaAtualizar(true);
@@ -3453,23 +3469,24 @@ function skiFim(res) {
 $("#iaFazer").onclick = () => skiMandar(false);
 // ---- 💡 ideias de tema (IA do PC, grátis): novas ou parecidas com o link
 const skiLinha = (x) => x.titulo + (x.gancho ? ` — gancho: ${x.gancho}` : "");
-async function skiIdeias(modo) {
+async function skiIdeias(modo, web = false) {
   if (!SKI.sel) return;
   const ref = modo === "parecidas" ? $("#iaRef").value.trim() : "";
   if (modo === "parecidas" && !/^https?:\/\/\S+\.\S+/.test(ref)) return toast("Cole primeiro o link do vídeo no campo “Copiar um vídeo”.", 3500);
   if (SKI.idSk !== SKI.sel || SKI.idRef !== ref) SKI.ideias = [];
   SKI.idSk = SKI.sel; SKI.idRef = ref;
   const box = $("#iaIdeias"), pede = SKI.sel;
-  box.innerHTML = `<div class="mu">⏳ ${ref ? "Lendo o vídeo e pensando em temas parecidos…" : "Pensando em ideias pra você…"} (até 1 min na 1ª vez)</div>`;
+  box.innerHTML = `<div class="mu">⏳ ${web ? "🌐 Pesquisando na web e pensando em temas… (pode levar uns 3 min)" : ref ? "Lendo o vídeo e pensando em temas parecidos… (até 2 min)" : "Pensando em ideias pra você… (até 2 min)"}</div>`;
   try { localStorage.setItem("ia_nicho", $("#iaNicho").value.trim()); } catch (e) { }
   let r;
-  try { r = await jpost("/api/skills-ia/ideias", { skill: SKI.sel, nicho: $("#iaNicho").value.trim(), ref, evitar: SKI.ideias.map((i) => i.titulo) }); }
+  try { r = await jpost("/api/skills-ia/ideias", { skill: SKI.sel, nicho: $("#iaNicho").value.trim(), ref, web }); }
   catch (e) { if (SKI.sel === pede) box.innerHTML = `<div class="mu">❌ ${esc(errTxt(e))}</div>`; return; }
   if (SKI.sel !== pede) return;
   SKI.ideias = r.ideias;
-  box.innerHTML = (r.ref ? `<div class="iaRefInfo">🔗 Parecidas com: <b>${esc(r.ref.titulo)}</b>${r.ref.canal ? ` · ${esc(r.ref.canal)}` : ""}</div>` : "")
-    + `<div class="iaChips">${r.ideias.map((x, i) => `<button class="iaChip" data-idi="${i}" title="Clique pra usar este tema"><b>${esc(x.titulo)}</b>${x.gancho ? `<small>“${esc(x.gancho)}”</small>` : ""}</button>`).join("")}</div>`
-    + `<div class="iaIdAcoes"><button class="btn mini go" id="iaIdTodas">➕ Usar todas (1 vídeo cada)</button><button class="btn mini" id="iaIdMais">🔄 Outras ideias</button></div>`;
+  avisoIdeias(r);
+  box.innerHTML = `<div class="mu">${quemSugeriu(r)}</div>` + (r.aviso ? `<div class="ideiaAviso">⚠️ ${esc(r.aviso)}</div>` : "") + (r.ref ? `<div class="iaRefInfo">🔗 Parecidas com: <b>${esc(r.ref.titulo)}</b>${r.ref.canal ? ` · ${esc(r.ref.canal)}` : ""}</div>` : "")
+    + `<div class="iaChips">${r.ideias.map((x, i) => `<button class="iaChip" data-idi="${i}" title="Clique pra usar este tema"><b>${esc(x.titulo)}</b>${x.gancho ? `<small>“${esc(x.gancho)}”</small>` : ""}${x.porque ? `<small class="porque">${esc(x.porque)}</small>` : ""}</button>`).join("")}</div>`
+    + `<div class="iaIdAcoes"><button class="btn mini go" id="iaIdTodas">➕ Usar todas (1 vídeo cada)</button><button class="btn mini" id="iaIdMais">🔄 Outras ideias</button><button class="btn mini" id="iaIdMaisWeb">🌐 Outras com busca</button></div>`;
   box.querySelectorAll("[data-idi]").forEach((b) => (b.onclick = () => {
     const t = $("#iaTexto"), l = skiLinha(SKI.ideias[+b.dataset.idi]);
     t.value = $("#iaLote").checked && t.value.trim() ? t.value.trim() + "\n" + l : l;
@@ -3477,15 +3494,21 @@ async function skiIdeias(modo) {
   }));
   $("#iaIdTodas").onclick = () => { $("#iaLote").checked = true; $("#iaTexto").value = SKI.ideias.map(skiLinha).join("\n"); skiResumo(); toast(`✅ ${SKI.ideias.length} temas no lote — 1 vídeo pra cada`); };
   $("#iaIdMais").onclick = () => skiIdeias(ref ? "parecidas" : "novas");
+  $("#iaIdMaisWeb").onclick = () => skiIdeias(ref ? "parecidas" : "novas", true);
 }
-$("#iaSugerir").onclick = async () => {
-  const b = $("#iaSugerir"), old = b.textContent; b.disabled = true; b.textContent = "⏳ Pensando…";
-  await skiIdeias(/^https?:\/\/\S+\.\S+/.test($("#iaRef").value.trim()) ? "parecidas" : "novas");
-  b.disabled = false; b.textContent = old;
-  if (!SKI.ideias.length) return;
+async function skiSugerir(web) {
+  const btns = [$("#iaSugerir"), $("#iaSugerirWeb")], b = btns[web ? 1 : 0], old = b.textContent;
+  btns.forEach((x) => (x.disabled = true)); b.textContent = esperaIdeias(web);
+  const antes = $("#iaTexto").value, antigas = SKI.ideias;
+  await skiIdeias(/^https?:\/\/\S+\.\S+/.test($("#iaRef").value.trim()) ? "parecidas" : "novas", web);
+  btns.forEach((x) => (x.disabled = false)); b.textContent = old;
+  if (!SKI.ideias.length || SKI.ideias === antigas || $("#iaTexto").value !== antes) return;
   $("#iaTexto").value = skiLinha(SKI.ideias[0]); const c = document.querySelector('#iaIdeias [data-idi="0"]'); if (c) c.classList.add("on");
   skiResumo(); toast("💡 Ideia colocada! Não gostou? Clique em outra logo abaixo.", 4000);
-};
+}
+$("#iaSugerir").onclick = () => skiSugerir(false);
+$("#iaSugerirWeb").onclick = () => skiSugerir(true);
+$("#iaIdNovasWeb").onclick = () => { SKI.idRef = null; skiIdeias("novas", true); };
 $("#iaIdNovas").onclick = () => { SKI.idRef = null; skiIdeias("novas"); };
 $("#iaIdParecidas").onclick = () => skiIdeias("parecidas");
 $("#iaRef").addEventListener("input", () => {
@@ -3562,7 +3585,8 @@ function roteiroAssistente(alvo) {
   if (!durs.some(([x]) => x === RA.dur)) durs.push([RA.dur, fmtSeg(RA.dur)]);
   $("#mMsg").innerHTML = `<div class="raBox">
     <label>1. Sobre o que é o vídeo? <small>(uma ideia solta: “vender bombom”, “minha mulher me deixou”, “curiosidades do Japão”)</small></label>
-    <div class="raRow"><input id="raAssunto" type="text" placeholder="Escreva o assunto" value="${esc(($(alvo.tema) || {}).value || "")}"><button class="btn go" id="raTemasBtn">💡 Me dá 5 temas</button></div>
+    <div class="raRow"><input id="raAssunto" type="text" placeholder="Escreva o assunto" value="${esc(($(alvo.tema) || {}).value || "")}"><button class="btn go" id="raTemasBtn">💡 Me dá 5 temas</button><button class="btn" id="raTemasWebBtn">🌐 5 temas com busca</button></div>
+    <div class="raRow"><input class="nichoCanal" type="text" maxlength="120" placeholder="Nicho do canal (opcional, fica salvo)" value="${esc(nichoSalvo())}"></div>
     <div id="raTemas" class="raTemas"></div>
     <label>2. Duração</label><div class="raChips" id="raDur">${durs.map(([x, t]) => `<button class="btn mini" data-s="${x}">${t}</button>`).join("")}</div>
     <label>3. Tipo de vídeo <small>(pode marcar vários)</small></label><div class="raChips" id="raTipos">${RA_TIPOS.map(([k, t]) => `<button class="btn mini" data-k="${k}">${t}</button>`).join("")}</div>
@@ -3574,8 +3598,8 @@ function roteiroAssistente(alvo) {
   $("#raDur").onclick = (e) => { const b = e.target.closest("[data-s]"); if (b) { RA.dur = +b.dataset.s; pinta(); } };
   $("#raTipos").onclick = (e) => { const b = e.target.closest("[data-k]"); if (!b) return; const k = b.dataset.k; RA.tipos = RA.tipos.includes(k) ? RA.tipos.filter((x) => x !== k) : [...RA.tipos, k]; pinta(); };
   $("#raMotor").onclick = (e) => { const b = e.target.closest("[data-m]"); if (b) { RA.motor = b.dataset.m; pinta(); } };
-  $("#raTemasBtn").onclick = raTemas;
-  $("#raAssunto").onkeydown = (e) => { if (e.key === "Enter") raTemas(); };
+  $("#raTemasBtn").onclick = () => raTemas(false); $("#raTemasWebBtn").onclick = () => raTemas(true);
+  $("#raAssunto").onkeydown = (e) => { if (e.key === "Enter" && !$("#raTemasBtn").disabled) raTemas(false); };
   pinta(); raBotoes(false);
 }
 function raBotoes(temTexto) {
@@ -3584,15 +3608,17 @@ function raBotoes(temTexto) {
   mbtn(temTexto ? "🔄 Gerar outro" : "✍️ Gerar roteiro", raGerar, temTexto ? "" : "go");
   mbtn("Fechar", closeModal);
 }
-async function raTemas() {
+async function raTemas(web = false) {
   const a = $("#raAssunto").value.trim(); if (!a) return toast("Escreva o assunto primeiro (ex.: vender bombom).");
-  const b = $("#raTemasBtn"); b.disabled = true; b.textContent = "⏳ Pensando…"; $("#raTemas").innerHTML = "";
+  const btns = [$("#raTemasBtn"), $("#raTemasWebBtn")], b = btns[web ? 1 : 0], old = b.textContent;
+  btns.forEach((x) => (x.disabled = true)); b.textContent = esperaIdeias(web); $("#raTemas").innerHTML = "";
   try {
-    const r = await jpost("/api/skills-ia/ideias", { assunto: a, formato: RA.dur > 90 ? "longo" : "short", nicho: nichoSalvo() });
-    $("#raTemas").innerHTML = r.ideias.slice(0, 5).map((x, i) => `<button class="iaChip" data-i="${i}"><b>${esc(x.titulo)}</b>${x.gancho ? `<small>“${esc(x.gancho)}”</small>` : ""}</button>`).join("");
+    const r = await jpost("/api/skills-ia/ideias", { assunto: a, formato: RA.dur > 90 ? "longo" : "short", nicho: nichoSalvo(), web, quantos: 5 });
+    avisoIdeias(r);
+    $("#raTemas").innerHTML = `<div class="mu">${quemSugeriu(r)}</div>` + (r.aviso ? `<div class="ideiaAviso">⚠️ ${esc(r.aviso)}</div>` : "") + r.ideias.slice(0, 5).map((x, i) => `<button class="iaChip" data-i="${i}"><b>${esc(x.titulo)}</b>${x.gancho ? `<small>“${esc(x.gancho)}”</small>` : ""}${x.porque ? `<small class="porque">${esc(x.porque)}</small>` : ""}</button>`).join("");
     $("#raTemas").querySelectorAll("[data-i]").forEach((c) => (c.onclick = () => { RA.tema = r.ideias[+c.dataset.i].titulo; $("#raTemas").querySelectorAll(".iaChip").forEach((y) => y.classList.toggle("on", y === c)); }));
   } catch (e) { $("#raTemas").innerHTML = `<div class="mu">❌ ${esc(errTxt(e))}</div>`; }
-  b.disabled = false; b.textContent = "💡 Me dá 5 temas";
+  btns.forEach((x) => (x.disabled = false)); b.textContent = old;
 }
 async function raGerar() {
   const tema = RA.tema || $("#raAssunto").value.trim(); if (!tema) return toast("Escreva o assunto ou escolha um tema.");
@@ -4113,8 +4139,9 @@ async function ideiaAuto(sel, opts = {}) {
   const el = $(sel); if (!el || el.value.trim()) return true;
   toast("💡 Sem tema? A IA está escolhendo uma ideia pra você…", 90000);
   try {
-    const r = await jpost("/api/skills-ia/ideias", { skill: opts.skill || "", formato: opts.formato || "short", ref: opts.ref || "", nicho: nichoSalvo() });
-    const x = r.ideias[Math.floor(Math.random() * Math.min(3, r.ideias.length))];
+    const r = await jpost("/api/skills-ia/ideias", { skill: opts.skill || "", formato: opts.formato || "short", ref: opts.ref || "", nicho: nichoSalvo(), quantos: 1 });
+    avisoIdeias(r);
+    const x = r.ideias[0];
     el.value = opts.linha ? skiLinha(x) : x.titulo; el.dispatchEvent(new Event("input"));
     toast(`💡 A IA escolheu: “${x.titulo}”`, 5000); return true;
   } catch (e) { toast("❌ " + errTxt(e), 6000); return false; }
@@ -4124,65 +4151,273 @@ function marcaPre(sel) { /* nada vem preenchido: só escreve o que você digitar
 function marcaVal(sel) { const v = ($(sel).value || "").trim().slice(0, 60); try { localStorage.setItem("marca_ultima", v); } catch (e) { } return v; }
 function canalAuto(sel) { /* sem nome provisório: vazio = nada escrito no vídeo */ }
 
-// ======================================================= 💡 SUGERIR IDEIAS (botão em todo campo de tema)
-async function sugerirIdeias(btn, inputSel, opts = {}) {
+// ======================================================= 💡 SUGERIR IDEIAS (botões em todo campo de tema)
+// Quem escreve é o Claude (com ou sem busca na web). Se ele falhar, o servidor usa a IA do PC e manda o "aviso".
+const IDEIA_HIST = {}; // por campo: o assunto digitado pela pessoa e o que já foi sugerido (pra não repetir)
+const quemSugeriu = (r) => r.motor !== "claude" ? "🖥 IA do PC (o Claude falhou)" : (r.web ? "🌐 Claude, com busca na web" : "🧠 Claude, sem busca") +
+  (r.tokens ? ` · ${(r.tokens / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mil tokens` : "");
+const avisoIdeias = (r) => { if (r.aviso) toast("⚠️ " + r.aviso, 12000); };
+const esperaIdeias = (web) => web ? "🌐 Pesquisando… (pode levar uns 3 min)" : "⏳ Pensando…";
+function guardarNicho(v) {
+  try { localStorage.setItem("ia_nicho", v.trim()); } catch (e) { }
+  document.querySelectorAll(".nichoCanal, #iaNicho").forEach((el) => { if (el.value !== v) el.value = v; });
+}
+document.addEventListener("input", (e) => { if (e.target.matches?.(".nichoCanal, #iaNicho")) guardarNicho(e.target.value); });
+
+async function sugerirIdeias(barra, inputSel, opts = {}, web = false) {
   const input = $(inputSel);
   if (!input) return;
-  const oldTxt = btn.textContent;
-  btn.disabled = true; btn.textContent = "⏳ Pensando…";
+  const btns = [...barra.querySelectorAll(".sugerirBtn")], btn = btns[web ? 1 : 0], oldTxt = btn.textContent;
+  btns.forEach((b) => (b.disabled = true)); btn.textContent = esperaIdeias(web);
   try {
-    const body = {
-      contexto: input.value.trim() || opts.contexto || "",
-      formato: opts.formato || "longo",
-      nicho: opts.nicho || nichoSalvo(),
-      estilo: opts.estilo || ""
-    };
-    const r = await jpost("/api/sugerir-ideias", body);
+    const h = IDEIA_HIST[inputSel] || (IDEIA_HIST[inputSel] = { assunto: "", mostradas: [] });
+    const antes = input.value, digitado = antes.trim();
+    if (!h.mostradas.includes(digitado)) h.assunto = digitado; // texto da própria pessoa = assunto; sugestão no campo não vira assunto
+    const r = await jpost("/api/sugerir-ideias", {
+      assunto: h.assunto, formato: opts.formato || "longo", nicho: nichoSalvo(), estilo: opts.estilo || "", web
+    });
     const ideias = r.ideias || [];
     if (!ideias.length) { toast("A IA não devolveu ideias. Tente de novo."); return; }
-    input.value = ideias[0]; input.dispatchEvent(new Event("input")); toast("💡 Ideia colocada! Não gostou? Escolha outra na lista.", 4000);
-    // mostra dropdown
-    let drop = btn.parentElement.querySelector(".ideiaDrop");
-    if (!drop) { drop = document.createElement("div"); drop.className = "ideiaDrop"; btn.parentElement.appendChild(drop); }
-    drop.innerHTML = `<div class="ideiaHead">💡 Ou escolha outra <button class="btn mini ideiaFechar">✕</button></div>` +
-      ideias.slice(1).map((id) => `<button class="ideiaOp">${esc(id)}</button>`).join("") +
-      `<button class="btn mini ideiaRefresh">🔄 Mais ideias</button>`;
+    h.mostradas.push(...ideias.map((x) => x.titulo)); h.mostradas = h.mostradas.slice(-40);
+    if (input.value === antes) { input.value = ideias[0].titulo; input.dispatchEvent(new Event("input")); } // não apaga o que foi digitado durante a espera
+    toast("💡 Ideias prontas! Escolha na lista.", 4000); avisoIdeias(r);
+    let drop = barra.querySelector(".ideiaDrop");
+    if (!drop) { drop = document.createElement("div"); drop.className = "ideiaDrop"; barra.appendChild(drop); }
+    drop.innerHTML = `<div class="ideiaHead">${quemSugeriu(r)} <button type="button" class="btn mini ideiaFechar">✕</button></div>` +
+      (r.aviso ? `<div class="ideiaAviso">⚠️ ${esc(r.aviso)}</div>` : "") +
+      ideias.map((x, i) => `<button type="button" class="ideiaOp" data-i="${i}"><b>${esc(x.titulo)}</b>${x.porque ? `<small>${esc(x.porque)}</small>` : ""}</button>`).join("") +
+      `<div class="ideiaMais"><button type="button" class="btn mini" data-mais="">🔄 Mais ideias</button><button type="button" class="btn mini" data-mais="web">🌐 Mais ideias com busca</button></div>`;
     drop.classList.remove("hidden");
     drop.querySelector(".ideiaFechar").onclick = () => drop.classList.add("hidden");
     drop.querySelectorAll(".ideiaOp").forEach((b) => (b.onclick = () => {
-      input.value = b.textContent; drop.classList.add("hidden"); input.focus();
+      input.value = ideias[+b.dataset.i].titulo; input.dispatchEvent(new Event("input")); drop.classList.add("hidden"); input.focus();
       toast("✅ Ideia selecionada!");
     }));
-    drop.querySelector(".ideiaRefresh").onclick = () => sugerirIdeias(btn, inputSel, opts);
+    drop.querySelectorAll("[data-mais]").forEach((b) => (b.onclick = () => { drop.classList.add("hidden"); sugerirIdeias(barra, inputSel, opts, b.dataset.mais === "web"); }));
   } catch (e) {
-    toast("❌ " + errTxt(e), 5000);
+    toast("❌ " + errTxt(e), 8000);
   } finally {
-    btn.disabled = false; btn.textContent = oldTxt;
+    btns.forEach((b) => (b.disabled = false)); btn.textContent = oldTxt;
   }
 }
 
-// adicionar botões de sugerir em cada campo de tema
+async function historicoIdeias() {
+  modal("📜 Histórico de ideias"); $("#mBar").style.width = "0%";
+  $("#mBtns").innerHTML = ""; mbtn("Fechar", closeModal);
+  $("#mMsg").innerHTML = `<div class="mu">⏳ Carregando…</div>`;
+  let r;
+  try { r = await api("/api/sugestoes/historico"); } catch (e) { $("#mMsg").innerHTML = `<div class="mu">❌ ${esc(errTxt(e))}</div>`; return; }
+  $("#mMsg").innerHTML = `<div class="raBox histBox"><div class="mu">Ideias guardadas não são sugeridas de novo. Apague uma pra liberar. Total: <b id="histN">${r.ideias.length}</b></div>
+    <input type="text" id="histBusca" placeholder="Procurar por palavra, assunto ou nicho" />
+    <div class="histLista">${r.ideias.map((x) => `<div class="histItem" data-id="${esc(x.id)}"><div><b>${esc(x.titulo)}</b><small>${esc([x.data, x.assunto || x.nicho, x.motor === "claude" ? (x.web ? "Claude com busca" : "Claude") : "IA do PC"].filter(Boolean).join(" · "))}</small></div><button type="button" class="btn mini" title="Apagar do histórico">🗑</button></div>`).join("") || `<div class="mu">Nada guardado ainda.</div>`}</div></div>`;
+  $("#histBusca").oninput = (e) => { const q = normTxt(e.target.value); document.querySelectorAll(".histItem").forEach((i) => i.classList.toggle("hidden", !normTxt(i.textContent).includes(q))); };
+  document.querySelectorAll(".histItem button").forEach((b) => (b.onclick = async () => {
+    const item = b.closest(".histItem");
+    if (!confirm("Apagar esta ideia do histórico? Ela poderá ser sugerida de novo.")) return;
+    try { await api("/api/sugestoes/historico/" + encodeURIComponent(item.dataset.id), { method: "DELETE" }); item.remove(); $("#histN").textContent = +$("#histN").textContent - 1; }
+    catch (e) { toast("❌ " + errTxt(e), 5000); }
+  }));
+}
+document.addEventListener("click", (e) => { if (e.target.closest?.(".verHistorico")) historicoIdeias(); });
+
+// ======================================================= 🎧 OUVIR O ÁUDIO ANTES DO VÍDEO + 📖 DICIONÁRIO DE PRONÚNCIA
+// O áudio gerado aqui vai pro pedido como narração pronta (audio_id): o vídeo usa exatamente o arquivo que você ouviu.
+const PREVIA = {};
+let PRON_VERSAO = 0;   // mudou o dicionário → o áudio já gerado fica marcado como desatualizado
+function previaAudio(chave, o) {
+  const voz = $(o.voz), linhaVoz = voz?.closest(".row");
+  if (!linhaVoz) return;
+  const row = document.createElement("div");
+  row.className = "row previaRow" + (linhaVoz.classList.contains("soPc") ? " soPc soVoz" : "");
+  if (linhaVoz.dataset.m) row.dataset.m = linhaVoz.dataset.m;
+  row.innerHTML = `<label>Narração antes do vídeo</label><div class="previaBox">
+    <div class="previaBts"><button type="button" class="btn previaGerar">🎧 Gerar e ouvir o áudio</button><button type="button" class="btn previaPron">📖 Pronúncia</button></div>
+    ${o.ajuda ? `<small class="mu">${o.ajuda}</small>` : ""}
+    <div class="previaRes hidden"><audio controls preload="metadata"></audio><div class="previaEstado"></div><button type="button" class="btn mini previaTirar">✖ Descartar este áudio</button></div></div>`;
+  linhaVoz.insertAdjacentElement("afterend", row);
+  const q = (s) => row.querySelector(s);
+  const st = { audio: null };
+  const marca = () => (o.texto() || "").trim() + "|" + voz.value + "|" + PRON_VERSAO;
+  const atual = () => !!st.audio && st.audio.marca === marca();
+  const mostrar = () => {
+    q(".previaRes").classList.toggle("hidden", !st.audio);
+    q(".previaGerar").textContent = st.audio ? "🔁 Gerar o áudio de novo" : "🎧 Gerar e ouvir o áudio";
+    if (!st.audio) return;
+    const ok = atual();
+    q(".previaEstado").className = "previaEstado " + (ok ? "ok" : "velho");
+    q(".previaEstado").textContent = ok ? `✅ O vídeo vai usar exatamente este áudio (${fmtSeg(st.audio.dur)}).` : "⚠ O texto, a voz ou a pronúncia mudou depois deste áudio. Gere de novo para ouvir a versão atual.";
+  };
+  const limpar = () => { st.audio = null; q("audio").removeAttribute("src"); q("audio").load(); mostrar(); };
+  q(".previaTirar").onclick = limpar;
+  q(".previaPron").onclick = () => dicionarioPronuncia();
+  let gerando = false;
+  q(".previaGerar").onclick = async () => {
+    if (gerando) return toast("O áudio ainda está sendo gerado. Acompanhe em 📂 Meus vídeos.", 4000);
+    if (!(o.texto() || "").trim()) {
+      if (!o.escrever || !o.podeEscrever()) return toast(o.semTexto || "Escreva o roteiro primeiro (o texto que a voz vai ler).", 5500);
+      const escrito = await o.escrever();   // a IA do PC escreve; a pessoa lê antes de gerar a voz
+      if (escrito) toast("✅ Roteiro escrito. Leia, ajuste o que quiser e clique de novo em 🎧 Gerar e ouvir o áudio.", 7000);
+      mostrar();
+      return;
+    }
+    const texto = o.texto().trim(), m = marca();
+    if (o.conferir && !o.conferir(texto)) return;
+    let r;
+    try { r = await jpost("/api/audio-previa", { texto, voz: voz.value, tela: chave, ...o.contexto() }); } catch (e) { return toast("❌ " + errTxt(e), 6000); }
+    gerando = true;
+    acompanhar(r.job, "🎧 Gerando a narração…", (res, fechado) => {
+      gerando = false;
+      if (!fechado) closeModal();
+      st.audio = { id: res.audio_id, dur: res.dur, marca: m };
+      q("audio").src = "/api/audio-previa/" + encodeURIComponent(res.audio_id);
+      mostrar();
+      if (fechado) toast("🎧 Seu áudio ficou pronto: em 📂 Meus vídeos, na fila, clique em ▶ Ouvir e aprovar.", 8000);
+      else { row.scrollIntoView({ block: "center", behavior: "smooth" }); q("audio").play().catch(() => { }); }
+    }, () => { gerando = false; });
+  };
+  const vigia = (e) => { if (st.audio && !row.contains(e.target)) mostrar(); };
+  document.addEventListener("input", vigia);
+  document.addEventListener("change", vigia);
+  PREVIA[chave] = {
+    // na hora de fazer o vídeo: null = não tem áudio (segue normal) · false = a pessoa desistiu · {id, dur} = usa este áudio
+    pegar() {
+      if (!st.audio) return null;
+      if (atual()) return st.audio;
+      mostrar();
+      return confirm("O texto, a voz ou a pronúncia mudou depois do áudio que você gerou.\n\nOK = fazer o vídeo com um áudio NOVO, sem ouvir antes.\nCancelar = voltar para gerar e ouvir de novo.") ? null : false;
+    },
+    atualizar: mostrar,
+    descartar(id) { if (st.audio?.id === id) limpar(); },
+    // vindo da fila: abre a tela já preenchida; aprovado = o áudio vai junto no vídeo, senão só o texto pra editar
+    async abrir(d, aprovado) {
+      await o.abrir(d);
+      await carregarVozes();
+      if ([...voz.options].some((x) => x.value === d.voz)) voz.value = d.voz;
+      else if (d.voz) toast("⚠ A voz desse áudio não está na lista agora. Confira o campo Voz.", 6000);
+      if (aprovado) { st.audio = { id: d.audio_id, dur: d.dur, marca: marca() }; q("audio").src = "/api/audio-previa/" + encodeURIComponent(d.audio_id); mostrar(); }
+      else limpar();
+      setTimeout(() => (aprovado ? row : $(o.campo)).scrollIntoView({ block: "center", behavior: "smooth" }), 300);
+      if (!aprovado) setTimeout(() => $(o.campo).focus({ preventScroll: true }), 700);
+      toast(aprovado ? "✅ Áudio aprovado. Escolha o estilo, confira os detalhes e clique para fazer o vídeo." : "✏ Edite o texto e clique em 🎧 Gerar e ouvir o áudio.", 7000);
+    },
+  };
+}
+
+// ▶ Fila de trabalhos → prévia da narração: ouvir, aprovar, recusar ou editar (mesmo depois de fechar a janela)
+const PREVIA_TELAS = { p: "Pedir vídeo", vi: "Vídeo com imagens", sh: "Fábrica de Shorts", ski: "Skills IA" };
+async function revisarPrevia(jid) {
+  let j;
+  try { j = await api("/api/job/" + jid); } catch (e) { return toast("❌ Essa prévia não está mais na fila.", 5000); }
+  const d = j.result || {};
+  if (!d.audio_id) return toast("❌ Não achei o áudio dessa prévia.", 5000);
+  modal("🎧 Revisar a narração"); $("#mBar").style.width = "0%"; $("#mBtns").innerHTML = "";
+  const telas = Object.entries(PREVIA_TELAS).filter(([k]) => k !== "ski" || d.tela === "ski");
+  $("#mMsg").innerHTML = `<div class="raBox previaRev">
+    <audio controls preload="metadata" src="/api/audio-previa/${encodeURIComponent(d.audio_id)}"></audio>
+    ${d.texto ? `<div class="previaTexto">${esc(d.texto)}</div>
+    <label class="previaDestino">Usar em <select id="previaTela">${telas.map(([k, n]) => `<option value="${k}" ${k === (d.tela || "p") ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+    <small class="mu">Aprovar não faz o vídeo ainda: abre a tela com o texto, a voz e este áudio prontos. Você escolhe o estilo e confirma.</small>`
+    : `<div class="mu">O texto desta prévia não foi guardado, então dá para ouvir, mas não aprovar. Gere o áudio de novo na tela do vídeo.</div>`}</div>`;
+  const fechar = () => { $("#mMsg").querySelector("audio")?.pause(); closeModal(); };
+  const abrir = async (aprovado) => {
+    const tela = $("#previaTela").value;
+    if (aprovado) { try { await jpost(`/api/jobs/${jid}/previa`, { acao: "aprovar" }); } catch (e) { return toast("❌ " + errTxt(e), 5000); } }
+    fechar();
+    try { await PREVIA[tela].abrir(tela === d.tela ? d : { ...d, estilo: "" }, aprovado); } catch (e) { toast("❌ Não consegui abrir a tela: " + errTxt(e), 6000); }
+    filaAtualizar();
+  };
+  if (d.texto) { mbtn("✅ Aprovar e usar", () => abrir(true), "go"); mbtn("✏ Editar o texto", () => abrir(false)); }
+  mbtn("🗑 Recusar", async () => {
+    if (!confirm("Recusar este áudio? Ele sai da fila (o arquivo continua no seu PC).")) return;
+    try { await jpost(`/api/jobs/${jid}/previa`, { acao: "recusar" }); } catch (e) { return toast("❌ " + errTxt(e), 5000); }
+    Object.values(PREVIA).forEach((p) => p.descartar(d.audio_id));
+    fechar(); toast("🗑 Áudio recusado.", 3000); filaAtualizar();
+  });
+  mbtn("Fechar", fechar);
+}
+
+async function dicionarioPronuncia() {
+  modal("📖 Dicionário de pronúncia"); $("#mBar").style.width = "0%";
+  $("#mBtns").innerHTML = ""; mbtn("Fechar", closeModal);
+  $("#mMsg").innerHTML = `<div class="mu">⏳ Carregando…</div>`;
+  let r;
+  try { r = await api("/api/pronuncia"); } catch (e) { $("#mMsg").innerHTML = `<div class="mu">❌ ${esc(errTxt(e))}</div>`; return; }
+  const onde = (x) => `${x.quando === "pergunta" ? "só em perguntas" : "sempre"} · ${x.vozes === "todas" ? "todas as vozes" : "só a voz VoxCPM2"}`;
+  $("#mMsg").innerHTML = `<div class="raBox histBox"><div class="mu">Muda só o que é enviado à voz. O roteiro e a legenda continuam com a escrita certa.</div>
+    <div class="pronNova"><input type="text" id="pronDe" maxlength="80" placeholder="Palavra no roteiro (ex.: imagine)" /><input type="text" id="pronPara" maxlength="80" placeholder="Como a voz deve ler (ex.: imagíne)" />
+      <select id="pronQuando"><option value="sempre">Sempre</option><option value="pergunta">Só em perguntas (frase com ?)</option></select>
+      <label class="chk"><input type="checkbox" id="pronTodas" /> Valer também nas outras vozes</label>
+      <button type="button" class="btn go" id="pronAdd">➕ Guardar regra</button></div>
+    <div class="histLista">${r.regras.length ? r.regras.map((x) => `<div class="histItem" data-id="${esc(x.id)}"><div><b>${esc(x.de)} → ${esc(x.para)}</b><small>${esc(onde(x))}</small></div><button type="button" class="btn mini danger">Apagar</button></div>`).join("") : '<div class="mu">Nenhuma regra ainda.</div>'}</div></div>`;
+  $("#pronAdd").onclick = async () => {
+    try { await jpost("/api/pronuncia", { de: $("#pronDe").value, para: $("#pronPara").value, quando: $("#pronQuando").value, vozes: $("#pronTodas").checked ? "todas" : "voxcpm2" }); }
+    catch (e) { return toast("❌ " + errTxt(e), 5000); }
+    PRON_VERSAO++; Object.values(PREVIA).forEach((p) => p.atualizar());
+    toast("✅ Regra guardada. Gere o áudio de novo para ouvir.", 4000); dicionarioPronuncia();
+  };
+  document.querySelectorAll("#mMsg .histItem button").forEach((b) => (b.onclick = async () => {
+    if (!confirm("Apagar esta regra de pronúncia?")) return;
+    try { await api("/api/pronuncia/" + encodeURIComponent(b.closest(".histItem").dataset.id), { method: "DELETE" }); } catch (e) { return toast("❌ " + errTxt(e), 5000); }
+    PRON_VERSAO++; Object.values(PREVIA).forEach((p) => p.atualizar()); dicionarioPronuncia();
+  }));
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  const doFormulario = (vz) => ({ escrever: () => vz.o.escrever(), podeEscrever: () => vz.o.podeEscrever() });
+  previaAudio("p", {
+    voz: "#pVoz", campo: "#pRoteiro", texto: () => ($("#pTemRoteiro").checked ? $("#pRoteiro").value : ""), ...doFormulario(VZ.p),
+    contexto: () => ({ tema: $("#pTema").value.trim(), estilo: PED.sel || "" }),
+    abrir: async (d) => {
+      await openPedido(d.estilo || null, "home");
+      PED.audio = null; VZ.p.set("pc"); $("#pTemRoteiro").checked = true; $("#pRoteiroRow").classList.remove("hidden"); $("#pRoteiro").value = d.texto;
+      if (d.tema) $("#pTema").value = d.tema;
+      if (d.dur) { PED.dur = Math.max(15, Math.round(d.dur)); pedDurs(); }
+      pedidoResumo();
+    },
+  });
+  previaAudio("vi", {
+    voz: "#viVoz", campo: "#viRoteiro", texto: () => (VI.modo === "roteiro" ? $("#viRoteiro").value : ""), ...doFormulario(VZ.vi),
+    contexto: () => ({ tema: $("#viTema").value.trim(), estilo: VI.estilo }),
+    abrir: async (d) => { if (d.estilo) VI.estilo = d.estilo; await openVimg(); VZ.vi.set("pc"); setModoVi("roteiro"); $("#viRoteiro").value = d.texto; if (d.tema) $("#viTema").value = d.tema; },
+  });
+  previaAudio("sh", {
+    voz: "#shVoz", campo: "#shRoteiro", texto: () => (SH.modo === "roteiro" ? $("#shRoteiro").value : ""), ...doFormulario(VZ.sh),
+    contexto: () => ({ tema: $("#shTema").value.trim(), estilo: SH.estilo }),
+    abrir: async (d) => { if (d.estilo) SH.estilo = d.estilo; SH.audio = null; await openShorts(); VZ.sh.set("pc"); shClasses(); setModoSh("roteiro"); $("#shRoteiro").value = d.texto; if (d.tema) $("#shTema").value = d.tema; },
+  });
+  previaAudio("ski", {
+    voz: "#iaVoz", campo: "#iaTexto", texto: () => $("#iaTexto").value, ajuda: "O campo de texto precisa ter o roteiro completo, não só o tema.",
+    contexto: () => ({ estilo: SKI.sel || "" }),
+    abrir: async (d) => { await openSkills(); if (d.estilo) skiEscolher(d.estilo); $("#iaForm").classList.remove("hidden"); $("#iaLote").checked = false; $("#iaTexto").value = d.texto; skiResumo(); },
+    conferir: (t) => {
+      if ($("#iaLote").checked || SKI.arqs.some((a) => a.ok) || SKI.audio) { toast("A prévia vale para um vídeo por vez, sem vídeo ou narração enviada.", 5000); return false; }
+      if (t.split(/\s+/).length < 30) return confirm("Esse texto é curto. Ele é o roteiro completo, que a voz vai ler palavra por palavra?\n\nSe for só o tema, clique em Cancelar.");
+      return true;
+    },
+  });
+});
+
+// adicionar o nicho e os 2 botões embaixo de cada campo de tema
 document.addEventListener("DOMContentLoaded", () => {
   const campos = [
-    { input: "#pTema", formato: () => (PED.fmt === "short" ? "short" : "longo"), estilo: () => ((PED.estilos || []).find((x) => x.id === PED.sel) || {}).nome || "", label: "💡 Sugerir ideia" },
-    { input: "#viTema", formato: () => "longo", estilo: () => VI.estilo, label: "💡 Sugerir ideia" },
-    { input: "#shTema", formato: () => "short", estilo: () => SH.estilo, label: "💡 Sugerir ideia" },
-    { input: "#cTema", formato: () => COP.fmt, label: "💡 Sugerir ideia" },
-    { input: "#skTema", formato: () => (SK.fmt === "9:16" ? "short" : "longo"), label: "💡 Sugerir ideia" },
-    { input: "#rtTema", formato: () => "longo", label: "💡 Sugerir ideia" },
+    { input: "#pTema", formato: () => (PED.fmt === "short" ? "short" : "longo"), estilo: () => ((PED.estilos || []).find((x) => x.id === PED.sel) || {}).nome || "" },
+    { input: "#viTema", formato: () => "longo", estilo: () => VI.estilo },
+    { input: "#shTema", formato: () => "short", estilo: () => SH.estilo },
+    { input: "#cTema", formato: () => COP.fmt },
+    { input: "#skTema", formato: () => (SK.fmt === "9:16" ? "short" : "longo") },
+    { input: "#rtTema", formato: () => "longo" },
   ];
-  campos.forEach(({ input: sel, formato, estilo, label }) => {
-    const el = $(sel);
-    if (!el) return;
-    const row = el.closest(".row");
+  campos.forEach(({ input: sel, formato, estilo }) => {
+    const row = $(sel)?.closest(".row");
     if (!row) return;
-    const btn = document.createElement("button");
-    btn.type = "button"; btn.className = "btn sugerirBtn"; btn.textContent = label;
-    btn.onclick = () => sugerirIdeias(btn, sel, {
-      formato: typeof formato === "function" ? formato() : formato,
-      estilo: typeof estilo === "function" ? estilo() : ""
-    });
-    row.appendChild(btn);
+    const barra = document.createElement("div");
+    barra.className = "ideiaBarra";
+    barra.innerHTML = `<input type="text" class="nichoCanal" maxlength="120" placeholder="Nicho do canal (fica salvo) — ex.: filosofia, história, finanças" /><button type="button" class="btn sugerirBtn">💡 Sugerir ideia</button><button type="button" class="btn sugerirBtn web">🌐 Sugerir com busca na web</button><button type="button" class="btn mini verHistorico">📜 Histórico</button>`;
+    barra.querySelector(".nichoCanal").value = nichoSalvo();
+    barra.querySelectorAll(".sugerirBtn").forEach((b) => (b.onclick = () => sugerirIdeias(barra, sel,
+      { formato: formato(), estilo: estilo ? estilo() : "" }, b.classList.contains("web"))));
+    row.classList.add("temIdeias");
+    row.appendChild(barra);
   });
 });
 

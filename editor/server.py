@@ -1119,9 +1119,11 @@ def jobs_list():
     for j in sorted(JOBS.values(), key=lambda j: j.get("criado") or 0, reverse=True)[:60]:
         d = _job_pub(j)
         r = d.pop("result", None) or {}
-        d["resultado"] = {k: r.get(k) for k in ("pid", "name", "rendered", "conferir", "rid", "precisa_claude", "cid", "fid", "estilo_id", "amostra_url", "leve_mb") if k in r} if r else None
+        d["resultado"] = {k: r.get(k) for k in ("pid", "name", "rendered", "conferir", "rid", "precisa_claude", "cid", "fid", "estilo_id", "amostra_url", "leve_mb", "audio_id", "dur") if k in r} if r else None
         if j.get("done") and r and _job_orfao(r):   # 07/11: estilo/projeto apagado → o botão levaria a nada; some da fila
             continue
+        if _pode_continuar(j):
+            d["pode_continuar"] = True
         if r.get("folder"):
             d["resultado"]["pasta_nome"] = amigavel(r["folder"])
         d["decorrido"] = int((j.get("fim") or now) - j["inicio"]) if j.get("inicio") else 0
@@ -1143,6 +1145,141 @@ def job_cancelar(jid: str):
     j["msg"] = "Cancelando…"
     if j.get("_proc"):
         _matar(j["_proc"])
+    return {"ok": True}
+
+
+def _pasta_do_pedido(j):
+    """Pasta de um pedido que não terminou (para o botão 🔁 Continuar). Trabalhos antigos não guardavam a pasta:
+    procura pelo tema + estilo no edit.json e guarda o que achar."""
+    if j.get("pasta") is None:
+        achadas = []
+        try:
+            for p in out_dir().iterdir():
+                if "-pedido-" not in p.name or not (p / "PEDIDO.md").exists():
+                    continue
+                try:
+                    ed = json.loads((p / "edit.json").read_text(encoding="utf-8-sig"))
+                    ped = ed.get("pedido") or {}
+                    if ped.get("tema") and f"{ped['tema']} · {str(ed.get('estilo') or '')[:40]}" == j.get("titulo"):
+                        quando = datetime.fromisoformat(ped["criado"]).timestamp()
+                        achadas.append((abs(quando - (j.get("criado") or 0)), str(p)))
+                except Exception:
+                    continue
+        except OSError:
+            return None
+        perto = min(achadas, default=None)
+        j["pasta"] = perto[1] if perto and perto[0] < 900 else ""   # só vale a pasta criada junto com este trabalho
+    p = Path(j["pasta"]) if j["pasta"] else None
+    return p if p and (p / "PEDIDO.md").exists() else None
+
+
+def _pode_continuar(j):
+    if j.get("tipo") != "pedido" or j.get("status") not in ("erro", "cancelado"):
+        return False
+    p = _pasta_do_pedido(j)
+    return bool(p) and not find_video(p)
+
+
+def _montagem_pronta(pasta: Path):
+    """True se o edit.json já tem as cenas do vídeo inteiro e todos os arquivos existem (falta só montar o final)."""
+    try:
+        ed = json.loads((pasta / "edit.json").read_text(encoding="utf-8-sig"))
+        itens = ed.get("items") or []
+        if not itens:
+            return False
+        a = ed.get("audio") or {}
+        fontes = [(i.get("props") or {}).get("src") for i in itens] + [(a.get(k) or {}).get("src") for k in ("voice", "music")]
+        if any(s and not str(s).startswith("http") and not (pasta / s).exists() for s in fontes):
+            return False
+        fim = max(float(i.get("start") or 0) + float(i.get("dur") or 0) for i in itens)
+        return fim >= 0.95 * float(ed.get("duration") or 0)
+    except Exception:
+        return False
+
+
+def job_continuar_pedido(pasta: Path, prog):
+    """🔁 Continuar: aproveita o que já está na pasta. Se só falta montar, monta aqui no PC (sem Claude, zero token);
+    senão chama o Claude para continuar de onde parou."""
+    prog.job["pasta"] = str(pasta)
+    try:
+        nome = json.loads((pasta / "edit.json").read_text(encoding="utf-8-sig")).get("name") or pasta.name
+    except Exception:
+        nome = pasta.name
+    base = {"pid": pid_of(pasta), "folder": str(pasta), "name": nome, "rendered": True, "precisa_claude": False}
+    if find_video(pasta):
+        return base
+    chamar_claude = not _montagem_pronta(pasta)
+    if not chamar_claude:
+        _esperar_vez(prog)
+        try:
+            prog(3, "Montando o vídeo com o que já está pronto (sem gastar tokens)…")
+            rodar_proc([sys.executable, ROOT / "build_from_edit.py", pasta, "--render"], prog, cwd=ROOT, lo=3, hi=99, render=(0, 100))
+        except RuntimeError as e:
+            if "REPROVADO na checagem" not in str(e):
+                raise   # falha de render (memória, programa…): chamar o Claude só gastaria tokens
+            chamar_claude = True
+        finally:
+            _liberar_vez()
+    if chamar_claude:
+        log_f = pasta / "claude-log.jsonl"
+        if log_f.exists():   # guarda o registro da tentativa anterior
+            os.replace(log_f, pasta / f"claude-log-{datetime.now():%Y%m%d-%H%M%S}.jsonl")
+        r = _claude_rodar(pasta, prog, "Claude continuando de onde parou…",
+                          f"CONTINUE o vídeo do PEDIDO.md desta pasta ({pasta}), seguindo o FORMATO.md do editor ({ROOT / 'FORMATO.md'}). "
+                          "Uma tentativa anterior parou no meio. ANTES de fazer qualquer coisa, veja o que já está pronto na pasta (voz, "
+                          "roteiro, cenas em src/, filmes em renders/, edit.json, DECISOES.md) e APROVEITE: não gere de novo a voz nem "
+                          "renderize de novo um filme que já existe inteiro; refaça só o que estiver faltando ou quebrado. "
+                          "Você está rodando sozinho pelo painel: não faça perguntas, decida e siga até renderizar o final.mp4 com build_from_edit.py.")
+        if not find_video(pasta):
+            raise RuntimeError("O vídeo ainda não ficou pronto.\n" + (str(r["fim"].get("result") or "")
+                               or "O Claude foi encerrado antes de terminar.")[-3000:]
+                               + "\n\n(O que foi feito continua na pasta: clique em 🔁 Continuar na fila.)")
+    memo_limpar()
+    prog(100, "Pronto!")
+    return base
+
+
+@app.post("/api/jobs/{jid}/continuar")
+def job_continuar(jid: str):
+    j = JOBS.get(jid)
+    if not j:
+        raise HTTPException(404, "Esse trabalho não está mais na fila.")
+    with CONTINUAR_TRAVA:   # clique duplo não cria dois trabalhos na mesma pasta
+        if jid not in JOBS or not _pode_continuar(j):
+            raise HTTPException(400, "Não dá para continuar este trabalho (já continuou, já tem vídeo ou a pasta sumiu).")
+        pasta = _pasta_do_pedido(j)
+        if any(not x.get("done") and x.get("pasta") == str(pasta) for x in list(JOBS.values())):
+            raise HTTPException(400, "Esse vídeo já está sendo feito.")
+        r = start_job(job_continuar_pedido, pasta, tipo="pedido", titulo=j.get("titulo") or pasta.name)
+        JOBS[r["job"]]["pasta"] = str(pasta)
+        JOBS.pop(jid, None)
+        _salvar_jobs(True)
+    return r
+
+
+CONTINUAR_TRAVA = threading.Lock()
+
+
+@app.post("/api/jobs/{jid}/previa")
+def job_previa(jid: str, data: dict = Body(...)):
+    """Botões da fila para a prévia de narração: aprovar (só marca), recusar (tira da fila; o arquivo de áudio continua no PC)
+    ou completar os dados de uma prévia antiga, feita antes de o texto ser guardado."""
+    j = JOBS.get(jid)
+    if not j or j.get("tipo") != "voz" or j.get("status") != "pronto":
+        raise HTTPException(404, "Essa prévia não está mais na fila.")
+    acao = data.get("acao")
+    if acao == "aprovar":
+        j["decisao"] = "aprovado"
+    elif acao == "recusar":
+        JOBS.pop(jid, None)
+    elif acao == "dados":
+        r = j.get("result") or {}
+        if r.get("texto"):
+            raise HTTPException(400, "Essa prévia já tem o texto guardado.")
+        j["result"] = {**r, **{k: str(data.get(k) or "") for k in ("texto", "voz", "tela", "tema", "estilo")}}
+    else:
+        raise HTTPException(400, "Ação desconhecida.")
+    _salvar_jobs(True)
     return {"ok": True}
 
 
@@ -1709,7 +1846,9 @@ def _tts_instrucao(voz, pasta):
             "`narracao.txt` e rode `python -X utf8 -c \"import sys, pathlib; sys.path.insert(0, r'" + str(FABRICA) + "'); from lib import tts; "
             "pathlib.Path(r'" + str(Path(pasta) / "voz") + "').mkdir(exist_ok=True); "
             "print(tts.falar(open('narracao.txt', encoding='utf-8').read(), r'" + str(Path(pasta) / "voz") + "', '" + (motor or "auto") + "', "
-            + (repr(nome) if nome else "None") + "))\"` (o áudio sai na pasta `voz/`). Não troque por outra voz.")
+            + (repr(nome) if nome else "None") + "))\"` (o áudio sai na pasta `voz/`). Não troque por outra voz. "
+            "Gere a narração INTEIRA numa chamada só: o painel já divide em partes mantendo a mesma voz e aplica o dicionário de pronúncia "
+            "(não chame o servidor de voz direto nem mude a escrita do roteiro).")
 
 
 PED_FALHAS = {}   # (pedido, estilo, tema) → pasta da última tentativa que não gerou vídeo
@@ -1795,6 +1934,7 @@ def job_pedido_claude(ped, est, prog):
         pasta = OUT / f"{nn:02d}-pedido-{slug(est['nome'], 22)}-{slug(titulo, 28)}"
     pasta.mkdir(parents=True, exist_ok=True)
     PED_FALHAS[sig] = str(pasta)
+    prog.job["pasta"] = str(pasta)   # para o botão 🔁 Continuar da fila
     _gravar_marca(pasta, ped.get("marca"))
     if ped.get("audio") and Path(ped["audio"]).exists():
         shutil.copy2(ped["audio"], pasta / ("narracao" + Path(ped["audio"]).suffix.lower()))
@@ -1892,8 +2032,22 @@ def job_pedido_claude(ped, est, prog):
                       f"Faça o vídeo do PEDIDO.md desta pasta ({pasta}), seguindo o FORMATO.md do editor ({ROOT / 'FORMATO.md'}). "
                       "Você está rodando sozinho pelo painel: não faça perguntas, decida e siga até renderizar o final.mp4 com build_from_edit.py.")
     fim = r["fim"]
+    if not find_video(pasta) and not fim:
+        # O Claude foi encerrado no meio (sem mensagem final: memória acabou, PC dormiu, tempo limite…). Se o edit.json já está montado
+        # com as cenas, o painel termina o render sozinho em vez de jogar o trabalho fora.
+        try:
+            ed = json.loads((pasta / "edit.json").read_text(encoding="utf-8-sig"))
+        except Exception:
+            ed = {}
+        if ed.get("items"):
+            prog(90, "O Claude parou no meio; o painel está terminando o render…")
+            try:
+                rodar_proc([sys.executable, ROOT / "build_from_edit.py", pasta, "--render"], prog, cwd=ROOT, lo=90, hi=99, render=(0, 100))
+            except Exception as e:
+                print("render de resgate falhou:", type(e).__name__, str(e)[:300])
     if not find_video(pasta):
-        raise RuntimeError("O Claude terminou mas não renderizou o vídeo.\n" + (str(fim.get("result") or "") or "\n".join(r["resto"]))[-3000:]
+        raise RuntimeError("O Claude terminou mas não renderizou o vídeo.\n" + (str(fim.get("result") or "") or "\n".join(r["resto"])
+                           or "O Claude foi encerrado no meio do trabalho (sem resposta final) — clique em 🔁 Continuar na fila, ele aproveita o que já está na pasta.")[-3000:]
                            + "\n\n(Detalhes técnicos: claude-log.jsonl na pasta do vídeo.)")
     try:
         rel_f = pasta / "RELATORIO.json"
@@ -2645,6 +2799,7 @@ def ajustes_vozes(idioma: str = "pt-BR"):
             nomes = {"fem": "Feminina jovem", "fem-calma": "Feminina madura, grave", "masc": "Masculina jovem", "masc-grave": "Masculina madura, grave",
                      "sombrio": "Narrador sombrio (idoso, muito grave)", "sussurro": "Narrador sussurrado (idoso, muito grave)",
                      "grave": "Narrador grave (maduro, muito grave)", "idosa": "Mulher idosa, grave"}
+            out += [{"id": "vsremoto:" + k, "nome": n + " (VoxCPM2)", "grupo": g} for k, n in TTS.vs_vozes_ref()]
             out += [{"id": "vsremoto:" + k, "nome": v + " (voz criada)", "grupo": g} for k, v in nomes.items()]
             try:
                 with urllib.request.urlopen(TTS.vs_remoto_url() + "/profiles", timeout=3) as r:
@@ -2742,6 +2897,67 @@ def ajustes_testar(data: dict = Body(...)):
             return {"ok": False, "msg": "Chave recusada pelo site. Confira se copiou a chave inteira (sem espaço no começo/fim) e se ela está ativa. (" + str(e)[-60:] + ")"}
         return {"ok": False, "msg": "Não funcionou: " + str(e)[-300:]}
     raise HTTPException(400, "item desconhecido")
+
+
+# ------------------------------------------------------------------ 🎧 ouvir o áudio antes do vídeo + 📖 dicionário de pronúncia
+@app.post("/api/audio-previa")
+def audio_previa(data: dict = Body(...)):
+    """Gera SÓ a narração. O áudio aprovado vai depois como audio_id no pedido do vídeo (o mesmo arquivo, sem gerar de novo)."""
+    texto = str(data.get("texto") or "").strip()
+    if len(texto.split()) < 3:
+        raise HTTPException(400, "Escreva o roteiro primeiro.")
+    if len(texto) > 60000:
+        raise HTTPException(400, "Texto grande demais para gerar de uma vez.")
+    voz = str(data.get("voz") or "").strip() or AJ.ler()["voz"]
+    motor, _, nome = voz.partition(":")
+
+    def job(prog):
+        import tempfile
+        from lib import tts as TTS
+        prog(5, "Gerando a narração…")
+        PEDIDOS_TMP.mkdir(exist_ok=True)
+        TTS.PROGRESSO.fn = lambda i, n: prog(5 + 90 * (i - 1) / n, f"Gerando a voz: parte {i} de {n}…")
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                arq, _m = TTS.falar(texto, Path(d), motor or "auto", nome or None)
+                dst = PEDIDOS_TMP / f"audio-previa-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}{arq.suffix.lower()}"
+                shutil.copy2(arq, dst)
+        finally:
+            TTS.PROGRESSO.fn = None
+        # o texto e a tela ficam junto do trabalho: dá pra ouvir, aprovar ou editar depois pela fila
+        return {"audio_id": dst.name, "dur": float(probe(dst) or 0), "texto": texto, "voz": voz,
+                **{k: str(data.get(k) or "") for k in ("tela", "tema", "estilo")}}
+    pesado = motor in ("qwen3", "clone", "auto")   # voz feita neste PC: entra na fila dos trabalhos pesados
+    return start_job(job, tipo="voz", titulo="🎧 Prévia da narração · " + texto[:50], pesado=pesado)
+
+
+@app.get("/api/audio-previa/{aid}")
+def audio_previa_arquivo(aid: str):
+    f = PEDIDOS_TMP / Path(aid).name
+    if not f.name.startswith("audio-previa-") or not f.exists():
+        raise HTTPException(404)
+    return FileResponse(f, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/pronuncia")
+def pronuncia_lista():
+    from lib import pronuncia as PRO
+    return {"regras": PRO.ler()}
+
+
+@app.post("/api/pronuncia")
+def pronuncia_salvar(data: dict = Body(...)):
+    from lib import pronuncia as PRO
+    try:
+        return PRO.salvar(data.get("de"), data.get("para"), data.get("quando"), data.get("vozes"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/pronuncia/{rid}")
+def pronuncia_apagar(rid: str):
+    from lib import pronuncia as PRO
+    return {"ok": PRO.apagar(rid)}
 
 
 PREVIAS = ROOT / "previas_vozes"   # pasta normal (vai no pacote): prévia pronta de cada voz, sem gerar de novo
@@ -4412,46 +4628,39 @@ def _aquecer():
 threading.Thread(target=_aquecer, daemon=True).start()
 
 
-# ======================================================= SUGERIR IDEIAS (Ollama rápido)
+# ======================================================= SUGERIR IDEIAS (Claude, com ou sem busca na web; Ollama de reserva)
+def _sugerir(pedido, n, data):
+    from lib import sugestoes as SUG
+    aj = AJ.ler()
+    pedido = {**pedido, "idioma": AJ.idioma_llm(aj.get("idioma"))}   # o que já foi sugerido vem do histórico no disco
+    if str(data.get("quantos") or "").isdigit():
+        n = max(1, min(n, int(data["quantos"])))
+    try:
+        return SUG.gerar(pedido, n, [aj["modelo_ollama"], "qwen2.5:7b"], web=bool(data.get("web")))
+    except Exception as e:
+        raise HTTPException(500, str(e)[:400])
+
+
 @app.post("/api/sugerir-ideias")
 def sugerir_ideias(data: dict = Body(...)):
-    """Gera 5 ideias de vídeo com Ollama (grátis, 0 token Claude)."""
-    contexto = str(data.get("contexto") or "").strip()
-    formato = str(data.get("formato") or "longo").strip()
-    nicho = str(data.get("nicho") or "").strip()
-    estilo = str(data.get("estilo") or "").strip()
-    aj = AJ.ler()
-    modelo = aj["modelo_ollama"]
+    """5 ideias de vídeo pelo Claude (plano da pessoa). "web": true = com busca na web."""
+    g = lambda k: str(data.get(k) or "").strip()
+    return _sugerir({"assunto": g("assunto")[:300], "nicho": g("nicho")[:120], "estilo": g("estilo")[:120],
+                     "longo": g("formato") != "short"}, 5, data)
 
-    dica_formato = "vídeo curto (short de 30-60 segundos)" if formato == "short" else "vídeo longo (5-30 minutos para YouTube)"
-    prompt = f"""Gere exatamente 5 ideias de {dica_formato} para um canal faceless no YouTube.
-{f'Nicho/tema do canal: {nicho}.' if nicho else ''}
-{f'Estilo de edição: {estilo}.' if estilo else ''}
-{f'Contexto extra: {contexto}.' if contexto else ''}
 
-Regras:
-- Cada ideia deve ser um TÍTULO chamativo de no máximo 12 palavras
-- Ideias variadas: misture curiosidade, polêmica leve, listas e "por que"
-- Português do Brasil, sem emoji, sem numeração
-- Responda APENAS em JSON: {{"ideias": ["titulo1", "titulo2", "titulo3", "titulo4", "titulo5"]}}"""
+@app.get("/api/sugestoes/historico")
+def sugestoes_historico():
+    from lib import historico_ideias as HI
+    return {"ideias": HI.ler()[::-1], "arquivo": str(HI.ARQUIVO)}
 
-    from lib import ollama as OL
-    try:
-        raw = OL.gerar(prompt, modelo, json_mode=True, temperatura=0.8, num_predict=400, timeout=120)
-        d = json.loads(raw)
-        ideias = d.get("ideias", [])[:5]
-        if not ideias:
-            raise ValueError("Nenhuma ideia gerada")
-        return {"ideias": [str(i).strip() for i in ideias if str(i).strip()]}
-    except Exception as e:
-        # fallback: tenta parsear linhas soltas
-        try:
-            linhas = [l.strip().lstrip("0123456789.-) ").strip('"') for l in raw.split("\n") if l.strip() and len(l.strip()) > 5]
-            if linhas:
-                return {"ideias": linhas[:5]}
-        except Exception:
-            pass
-        raise HTTPException(500, f"Ollama não respondeu: {str(e)[:200]}")
+
+@app.delete("/api/sugestoes/historico/{iid}")
+def sugestoes_historico_apagar(iid: str):
+    from lib import historico_ideias as HI
+    if not HI.apagar(iid):
+        raise HTTPException(404, "Essa ideia não está mais no histórico.")
+    return {"ok": True}
 
 
 @app.post("/api/sugerir-nome-estilo")
@@ -4486,7 +4695,7 @@ SKI_DIR = ROOT / "skills_ia"
 SKILLS_HOME = Path.home() / ".claude" / "skills"
 SKI_VEZ = threading.Semaphore(1)
 SKI_PASTA = threading.Lock()
-SKI_LIMITE_MIN = 120
+SKI_LIMITE_MIN = 240   # era 120: um cartoon levou 70 min só no render do filme e o Claude era encerrado antes do final
 
 
 def _ski_cat():
@@ -4994,62 +5203,24 @@ def _ski_ref_info(url):
 
 @app.post("/api/skills-ia/ideias")
 def ski_ideias(data: dict = Body(...)):
-    """8 ideias de tema pro estilo escolhido (Ollama local, grátis). Com ref → temas parecidos com aquele vídeo."""
+    """8 ideias de tema pro estilo escolhido (Claude; "web": true = com busca). Com ref → temas parecidos com aquele vídeo."""
     g = lambda k: str(data.get(k) or "").strip()
     sk = next((s for s in _ski_cat().get("skills", []) if s["id"] == g("skill")), None)
     longo = g("formato") == "longo"
-    if not sk:   # chamado das outras telas (Shorts, Vídeo com imagens, Copiar…) sem estilo de skill
-        sk = {"id": "", "nome": "vídeo longo do YouTube" if longo else "vídeo curto vertical",
-              "quando": "canal faceless (sem aparecer), narração + imagens/animação", "entrada": "texto"}
-    assunto = g("assunto")[:200]
-    ref, nicho, evitar = g("ref"), g("nicho")[:120], [str(x)[:120] for x in (data.get("evitar") or [])][:30]
+    ref = g("ref")
     info = _ski_ref_info(ref) if ref else {}
     if ref and not info:
         raise HTTPException(400, "Não consegui ler esse link. Confira se o vídeo é público (YouTube, TikTok ou Instagram).")
-    aj = AJ.ler()
-    tipo = ("temas de vídeo LONGO pro YouTube (8 a 20 minutos), canal sem aparecer" if longo and not sk["id"] else
-            "temas pra pessoa GRAVAR falando pra câmera (ela mesma vai falar)" if sk["entrada"] == "video" else
-            "historinhas infantis curtas (personagem + problema + lição)" if sk["id"] == "cartoon" else
-            "temas de vídeo curto vertical (Reels/TikTok/Shorts) feitos só com animação e narração")
-    if assunto and not info:
-        info_assunto = f"O aluno quer um vídeo sobre: “{assunto}”. TODOS os temas têm que ser sobre ISSO (ângulos diferentes do mesmo assunto)."
-    base = (f"O aluno quer COPIAR este vídeo que deu certo:\n- Título: {info['titulo']}\n- Canal: {info.get('canal') or '?'}\n"
-            f"- Descrição: {info.get('descricao') or '-'}\nGere temas PARECIDOS (mesmo assunto/ângulo/emoção que fez ele dar certo), "
-            "mas com título e abordagem próprios — nada de copiar o título.") if info else (info_assunto if assunto else "Gere temas NOVOS com chance alta de viralizar agora.")
-    prompt = f"""Você é roteirista de vídeos virais. Estilo do vídeo: {sk['nome']} — {sk['quando']}
-Gere exatamente 8 {tipo}.
-{f'Nicho do canal: {nicho}.' if nicho else ('Nicho: o MESMO assunto do vídeo copiado (não misture outros nichos).' if info or assunto else 'Nicho livre (dinheiro, tecnologia/IA, curiosidades, psicologia, produtividade, saúde).')}
-{base}
-{('Não repita estes: ' + ' | '.join(evitar)) if evitar else ''}
-
-Regras:
-- "titulo": tema claro e chamativo, até 12 palavras
-- "gancho": a primeira frase do vídeo (até 14 palavras), que prende nos 2 primeiros segundos
-- variar: curiosidade, erro comum, lista com número, polêmica leve, antes/depois, história; não cite ano nem data
-- {AJ.idioma_llm(aj.get('idioma'))}, sem emoji, sem numeração, nada de fato inventado
-Responda APENAS JSON: {{"ideias": [{{"titulo": "...", "gancho": "..."}}]}}"""
-    from lib import ollama as OL
-    raw = ""
-    try:
-        for m in dict.fromkeys([aj["modelo_ollama"], "qwen2.5:7b"]):   # o melhor em português, se estiver instalado
-            try:
-                raw = OL.gerar(prompt, m, json_mode=True, temperatura=0.9, num_predict=900, timeout=150)
-                break
-            except urllib.error.HTTPError:
-                continue
-        d = json.loads(raw)
-        lst = d.get("ideias") if isinstance(d, dict) else d
-        ideias = []
-        for x in lst or []:
-            if isinstance(x, dict) and str(x.get("titulo") or "").strip():
-                ideias.append({"titulo": str(x["titulo"]).strip()[:140], "gancho": str(x.get("gancho") or "").strip()[:180]})
-            elif isinstance(x, str) and x.strip():
-                ideias.append({"titulo": x.strip()[:140], "gancho": ""})
-        if not ideias:
-            raise ValueError("vazio")
-    except Exception as e:
-        raise HTTPException(500, f"A IA do PC (Ollama) não respondeu agora. Confira em ⚙ Ajustes se ela está ligada. ({str(e)[:120]})")
-    return {"ideias": ideias[:8], "ref": info or None}
+    tipo = ""
+    if sk and sk["entrada"] == "video":
+        tipo = "tema pra pessoa GRAVAR falando pra câmera (ela mesma vai falar)"
+    elif sk and sk["id"] == "cartoon":
+        tipo = "historinha infantil curta (personagem + problema + lição)"
+    elif sk:
+        tipo = "vídeo curto vertical (Reels/TikTok/Shorts) feito só com animação e narração"
+    r = _sugerir({"assunto": g("assunto")[:200], "nicho": g("nicho")[:120], "ref": info, "tipo": tipo, "longo": longo,
+                  "estilo": f"{sk['nome']} — {sk['quando']}" if sk else ""}, 8, data)
+    return {**r, "ref": info or None}
 
 
 

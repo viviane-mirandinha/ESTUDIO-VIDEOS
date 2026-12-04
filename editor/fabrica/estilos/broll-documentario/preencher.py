@@ -95,7 +95,7 @@ def preencher(ctx):
     return {"version": 1, "name": ctx["nome"], "estilo": "B-roll documentário",
             "canvas": {"w": 1280, "h": 720, "fps": 30, "bg": "#05060a"}, "duration": DUR, "template": "generic", "fonts": fonts,
             "audio": {"voice": {"src": ctx["voz"], "volume": 1.0, "start": 0},
-                      **({"music": {"src": ctx["musica"], "volume": 0.12, "start": 0, "fade_out": 2.0, "duck": True}} if ctx.get("musica") else {})},
+                      **({"music": {"src": ctx["musica"], "volume": 0.084, "start": 0, "fade_out": 2.0, "duck": True}} if ctx.get("musica") else {})},
             "tracks": [{"id": "fundo", "name": "Cenas (fotos / clipes)"}, {"id": "visual", "name": "Vinheta / flash"},
                        {"id": "legenda", "name": "Legenda"}, {"id": "textos", "name": "Textos"}],
             "items": items, "_origem": {"fabrica": "EDITOR VIDEOS/fabrica/estilos/broll-documentario/preencher.py", "creditos": "img/creditos.json"}}
